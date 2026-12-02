@@ -479,9 +479,19 @@ def modifier(snap, redacteur, obj, valeurs, acteur):
         raise ecriture.EcritureRefusee("Corps attendu : un objet {champ: valeur} non vide.")
     # Évalué pour le type (ou la catégorie) que pose cette même écriture : passer une carte
     # en GPU et renseigner sa mémoire se fait en un appel.
-    descripteurs = ecriture.formulaire(snap, obj, ecriture.pilote_soumis(obj.kind, valeurs))
+    roles = valeurs.get("Roles") if "Roles" in valeurs else None
+    if isinstance(roles, str):
+        roles = [roles]
+    descripteurs = ecriture.formulaire(snap, obj, ecriture.pilote_soumis(obj.kind, valeurs),
+                                       roles=roles)
     modifiables = {d["champ"] for d in descripteurs}
     refuses = set(valeurs) - modifiables
+    for champ in sorted(refuses):
+        role = ecriture.SELON_ROLE.get((obj.kind, champ))
+        if role and not ecriture.role_present(obj, role, roles):
+            raise ecriture.EcritureRefusee(
+                f"{champ} n'a de sens que sur un nœud au rôle « {role} » : ajouter le rôle "
+                "dans `Roles`, dans le même appel si besoin.")
     if refuses:
         raise ecriture.EcritureRefusee(
             "Champs non modifiables sur cette ligne : " + ", ".join(sorted(refuses))

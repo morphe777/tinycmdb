@@ -520,7 +520,8 @@ collector picks it up and reaches its socket proxy on port
 
 1. `Docker_IP`, an address chosen on the node's page among the IPAM addresses
    linked to that node — needed when the host sits on several VLANs, since the
-   proxy listens on the management one only;
+   proxy listens on the management one only. The field only shows (and can only
+   be written) once the node has the `docker` role;
 2. the node's only IPAM address, when it has exactly one;
 3. otherwise its name, `{Node.name}{DNS_SUFFIX}` — the former convention, which
    assumes the CMDB name is also a DNS name.
