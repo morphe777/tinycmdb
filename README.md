@@ -513,10 +513,21 @@ a warning listing the unresolved names on every pass.
 
 ### Automatic Docker host discovery
 
-Rather than maintaining `DOCKER_HOSTS` by hand for every Docker VM, tag the
+Rather than maintaining `DOCKER_HOSTS` by hand for every Docker host, tag the
 corresponding `Node` with the `docker` role in the console. On the next pass the
-collector picks it up and builds the socket-proxy URL by convention:
-`http://{Node.name}{DNS_SUFFIX}:{DOCKER_SOCKET_PROXY_PORT}`.
+collector picks it up and reaches its socket proxy on port
+`DOCKER_SOCKET_PROXY_PORT`, at the first address that applies:
+
+1. `Docker_IP`, an address chosen on the node's page among the IPAM addresses
+   linked to that node — needed when the host sits on several VLANs, since the
+   proxy listens on the management one only;
+2. the node's only IPAM address, when it has exactly one;
+3. otherwise its name, `{Node.name}{DNS_SUFFIX}` — the former convention, which
+   assumes the CMDB name is also a DNS name.
+
+The collector logs, for each Docker host, the URL it tries and which rule gave
+it. A host with several addresses and none chosen falls back to its name: if
+that name does not resolve, the log says so on every pass.
 
 This is consistent with who owns the `roles` field: Proxmox only ever writes the
 `hypervisor` option, and only on physical nodes — `docker` is a manual tag, just
@@ -524,9 +535,10 @@ like `database` or `network`. The collector always merges `roles` with what is
 already there rather than overwriting, so it never erases a manual tag placed on
 an otherwise auto-discovered node.
 
-`DOCKER_HOSTS` remains useful in two cases: a Docker host with no Proxmox `Node`
-(bare metal, outside the Proxmox scope), or to override the URL built by
-convention when it does not suit a given host.
+`DOCKER_HOSTS` takes precedence over all of this. It remains useful to force a
+URL the rules above cannot produce, or for a host you do not want to declare as a
+`Node`. A machine outside Proxmox is better declared by hand (`Source = Manual`)
+with its address in the IPAM: it then follows the same rules.
 
 ## Data model
 
@@ -556,8 +568,9 @@ Fields, table by table:
   Device, Camera, IoT), `Parent_host` (link → Node), `vmid`, `Status` (select),
   `OS`, `vCPU`, `RAM_Gb`, `Disk_Gb`, `Backup` (boolean), `Guest_agent`
   (boolean), `Source` (select: Auto, Manual), `Last_seen` (date), `Roles`
-  (multiple select), `Criticality` (select), `Application` (links →
-  Application), `notes`. Hardware and configuration: `Arch` (Docker vocabulary:
+  (multiple select), `Docker_IP` (link → IPAM, one of the node's own addresses:
+  where its Docker socket proxy listens), `Criticality` (select), `Application`
+  (links → Application), `notes`. Hardware and configuration: `Arch` (Docker vocabulary:
   amd64, arm64, arm/v7…), `CPU_level` (x86-64-v1…v4 actually exposed — a VM in
   `kvm64` is v1 whatever its host), `Machine`; on a physical machine `CPU` (link
   → CPU), `Sockets`, `Kernel`, and, by hand, `Motherboard`, `BIOS`, `RAM_type`,

@@ -53,6 +53,8 @@ _NODE = {
     # Liens posés par les autres passes (côté Container et IPAM), pas éditables ici.
     "Container": AUTO, "IPAM": AUTO,
     "Roles": MANUEL, "Criticality": MANUEL, "notes": MANUEL, "Application": MANUEL,
+    # Le collecteur la lit pour joindre le socket-proxy, il ne l'écrit jamais.
+    "Docker_IP": MANUEL,
     # Matériel et configuration relevés sur l'hyperviseur ou dans la configuration Proxmox
     # de l'invité. Tous ne sont pas posés sur toutes les lignes (pas de `Config` sur un
     # hyperviseur, pas de `CPU` sur une VM) : ceux-là restent vides, jamais à saisir.

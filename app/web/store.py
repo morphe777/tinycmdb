@@ -343,6 +343,9 @@ class Snapshot:
             ip.vlan = vlans[0] if vlans else None
             if ip.node:
                 ip.node.ips.append(ip)
+        for node in self.nodes:
+            adresses = self._resolve("ipam", node.row, "Docker_IP")
+            node.docker_ip = adresses[0] if adresses else None
 
         for vlan in self.vlans:
             vlan.ips = [ip for ip in self.ips if ip.vlan is vlan]

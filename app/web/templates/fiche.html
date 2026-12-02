@@ -160,6 +160,7 @@
           {{ rel("Périphériques attribués", m.liens(obj.devices) if obj.devices) }}
           {{ rel("Invités", m.liens(obj.children) if obj.children) }}
           {{ rel("Adresses", m.liens(obj.ips) if obj.ips) }}
+          {{ rel("Socket-proxy Docker", m.lien_ref(obj.docker_ip) if obj.docker_ip) }}
           {% set stacks = obj.containers|map(attribute='stack')|select|unique(attribute='key')|list %}
           {{ rel("Stacks hébergées", m.liens_stacks(stacks) if stacks) }}
           {{ rel("Applications", m.liens(obj.apps) if obj.apps) }}
