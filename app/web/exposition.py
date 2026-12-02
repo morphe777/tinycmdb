@@ -113,6 +113,7 @@ def objet(snap, obj):
             "invites": _resumes(obj.children),
             "conteneurs": _resumes(obj.containers),
             "adresses": _resumes(obj.ips),
+            "adresse_docker": resume(obj.docker_ip),
             "applications": _resumes(obj.apps),
             "applications_directes": _resumes(obj.apps_directes),
             "stacks": _resumes({c.stack.key: c.stack for c in obj.containers if c.stack}.values()),

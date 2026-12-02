@@ -64,6 +64,8 @@ TABLES = {
         Champ("RAM_Gb", "entier", "ram_gb"),
         Champ("Disk_Gb", "entier", "disk_gb"),
         Champ("Roles", "multi"),
+        # Adresse IPAM du nœud où écoute son socket-proxy Docker (migration 005).
+        Champ("Docker_IP", "lien", "docker_ip_id", "ipam"),
         Champ("Criticality", "select", "criticality"),
         Champ("Backup", "bool", "backup"),
         Champ("Guest_agent", "bool", "guest_agent"),

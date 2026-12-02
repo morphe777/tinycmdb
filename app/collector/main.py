@@ -407,22 +407,56 @@ def _ci_node_index(node_cache):
     return {name.lower(): (name, row) for name, row in node_cache.items()}
 
 
-def _resolve_docker_targets(cfg, node_cache):
+def _resolve_docker_targets(cfg, node_cache, ipam_rows=()):
     """Liste des hôtes Docker à scanner : DOCKER_HOSTS (explicite, prioritaire) fusionné
     avec tout Node dont `roles` contient "docker" (tag posé à la main depuis la console).
 
-    Convention d'URL pour les hôtes découverts : http://{Node.name}{SUFFIX}:{PORT}. Un hôte
-    hors Proxmox (pas de Node correspondant) doit passer par DOCKER_HOSTS, seule façon de lui
-    donner une URL.
+    Pour un hôte découvert, l'adresse du socket-proxy vient de l'IPAM plutôt que du nom :
+    le nom d'un nœud dans la CMDB n'est pas forcément un nom DNS (une machine saisie à la
+    main porte le nom qu'on lui a donné). Dans l'ordre :
+
+    1. `Docker_IP`, l'adresse choisie parmi celles du nœud — une machine présente sur
+       plusieurs VLAN n'expose le proxy que sur celui de management ;
+    2. la seule adresse du nœud, s'il n'en a qu'une : il n'y a rien à choisir ;
+    3. à défaut, le nom : http://{Node.name}{SUFFIX}:{PORT}, l'ancienne convention.
+
+    Renvoie {nom: (url, provenance)} ; la provenance part au journal, pour qu'un hôte
+    injoignable dise tout de suite quelle adresse a été tentée et pourquoi celle-là.
     """
-    targets = dict(cfg.DOCKER_HOSTS)
+    targets = {name: (url, "DOCKER_HOSTS") for name, url in cfg.DOCKER_HOSTS.items()}
     seen_lower = {name.lower() for name in targets}
+
+    adresses = {}
+    for row in ipam_rows:
+        for lien in row.get("Node") or []:
+            adresses.setdefault(lien["id"], []).append(row["Address"])
+
     for name, row in node_cache.items():
-        if name.lower() in seen_lower:
+        if name.lower() in seen_lower or not _has_role(row, "docker"):
             continue
-        if _has_role(row, "docker"):
-            targets[name] = f"http://{name}{cfg.DNS_SUFFIX}:{cfg.DOCKER_SOCKET_PROXY_PORT}"
+        siennes = sorted(adresses.get(row["id"], []))
+        choisie = [lien.get("value") for lien in (row.get("Docker_IP") or [])]
+        if choisie and choisie[0] in siennes:
+            hote, provenance = _hote_url(choisie[0]), "Docker_IP"
+        elif len(siennes) == 1:
+            if choisie:
+                logger.warning("Hôte Docker '%s' : Docker_IP (%s) n'est plus une adresse du nœud, "
+                               "ignorée", name, choisie[0])
+            hote, provenance = _hote_url(siennes[0]), "seule adresse IPAM du nœud"
+        else:
+            if choisie:
+                logger.warning("Hôte Docker '%s' : Docker_IP (%s) n'est plus une adresse du nœud, "
+                               "ignorée", name, choisie[0])
+            hote = f"{name}{cfg.DNS_SUFFIX}"
+            provenance = ("nom du nœud : %d adresses IPAM, aucune choisie dans Docker_IP" % len(siennes)
+                          if siennes else "nom du nœud : aucune adresse IPAM")
+        targets[name] = (f"http://{hote}:{cfg.DOCKER_SOCKET_PROXY_PORT}", provenance)
     return targets
+
+
+def _hote_url(adresse):
+    """Une adresse IPv6 se met entre crochets dans une URL, sinon le port s'y confond."""
+    return f"[{adresse}]" if ":" in adresse else adresse
 
 
 def run_container_pass(client, cfg, node_cache):
@@ -435,7 +469,7 @@ def run_container_pass(client, cfg, node_cache):
     quel socket-proxy) elle tourne — inutile de le redemander à part.
     """
     cup_targets = {}
-    docker_targets = _resolve_docker_targets(cfg, node_cache)
+    docker_targets = _resolve_docker_targets(cfg, node_cache, client.fetch_all("ipam"))
     if not docker_targets:
         return cup_targets
 
@@ -447,7 +481,8 @@ def run_container_pass(client, cfg, node_cache):
     seen_images = set()
     unresolved_hosts = set()
 
-    for host_name, host_url in docker_targets.items():
+    for host_name, (host_url, provenance) in docker_targets.items():
+        logger.info("Hôte Docker '%s' : %s (%s)", host_name, host_url, provenance)
         match = ci_nodes.get(host_name.lower())
         canonical_name, host_row = match if match else (host_name, None)
         if not host_row:
@@ -459,7 +494,7 @@ def run_container_pass(client, cfg, node_cache):
             # une source en échec n'arrête pas le collecteur (règle 8), mais ne bloque plus la
             # suppression : ce host n'alimente simplement pas `seen_*` ce passage, l'âge de ses
             # lignes s'accumule normalement (voir run_node_pass pour le raisonnement complet).
-            logger.exception("Hôte Docker '%s' injoignable, passage ignoré", host_name)
+            logger.exception("Hôte Docker '%s' injoignable à %s, passage ignoré", host_name, host_url)
             continue
 
         for c in containers:

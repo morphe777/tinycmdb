@@ -86,6 +86,7 @@ CHAMPS = {
         ("Backup", "bool"),
         ("Guest_agent", "bool"),
         ("Roles", "multi"),
+        ("Docker_IP", "lien1:ipam"),
         ("Criticality", "select"),
         ("Application", "lien:application"),
         ("notes", "long"),
@@ -286,7 +287,7 @@ LIBELLES = {
     "Type": "Type", "Status": "Statut", "Roles": "Rôles", "Criticality": "Criticité",
     "Application": "Applications", "Application - Stack": "Application",
     "OS": "Système", "vCPU": "vCPU", "vmid": "Identifiant Proxmox (vmid)",
-    "Parent_host": "Hébergé par", "Backup": "Sauvegardé", "Guest_agent": "Agent invité", "RAM_Gb": "Mémoire (Go)", "Disk_Gb": "Disque (Go)",
+    "Parent_host": "Hébergé par", "Docker_IP": "Adresse du socket-proxy Docker", "Backup": "Sauvegardé", "Guest_agent": "Agent invité", "RAM_Gb": "Mémoire (Go)", "Disk_Gb": "Disque (Go)",
     "Address": "Adresse", "MAC": "Adresse MAC", "Node": "Nœud",
     "Capability": "Fonctions", "URL": "URL", "URL 2": "URL secondaire", "Doc": "Documentation",
     "vlan_id": "Identifiant 802.1Q", "subnet": "Sous-réseau", "gateway": "Passerelle",
@@ -313,6 +314,7 @@ LIBELLES = {
 # Précisions affichées sous un champ, là où la saisie a une conséquence non évidente.
 NOTICES = {
     ("node", "Roles"): "Le rôle « docker » déclenche la collecte des conteneurs sur cet hôte.",
+    ("node", "Docker_IP"): "Celle que le collecteur interroge sur le port du socket-proxy, parmi les adresses du nœud. Vide : la seule adresse du nœud s'il n'en a qu'une, sinon son nom.",
     ("ipam", "Address"): "Modifier l'adresse d'une ligne manuelle revient à déclarer un autre équipement.",
     ("container", "Application - Stack"): "Rattachement métier : c'est lui qui donne un sens aux vulnérabilités de l'image.",
     ("node", "Application"): "Pour un équipement qui rend un service sans passer par un conteneur.",
@@ -346,7 +348,13 @@ NOTICES_CREATION = {
 }
 
 LIENS = {"lien:node": "node", "lien:application": "application", "lien1:node": "node",
-         "lien1:cpu": "cpu"}
+         "lien1:cpu": "cpu", "lien1:ipam": "ipam"}
+
+# Liens dont la cible se choisit parmi les lignes de l'objet lui-même, pas dans toute la
+# table : l'adresse du socket-proxy d'un hôte est l'une des *siennes* — en proposer deux
+# cents autres serait inviter à l'erreur. À la création, l'objet n'a encore rien : le
+# champ ne se propose qu'ensuite.
+CIBLES_PROPRES = {("node", "Docker_IP"): lambda obj: obj.ips}
 
 
 def _simple(widget):
@@ -420,7 +428,8 @@ def formulaire_creation(snap, kind, essentiels=False):
     exclus = DETAIL_CREATION.get(kind, set()) if essentiels else set()
     champs = []
     for champ, widget in champs_de(snap, kind):
-        if not schema.editable(kind, champ, source) or champ in exclus:
+        if not schema.editable(kind, champ, source) or champ in exclus \
+                or (kind, champ) in CIBLES_PROPRES:
             continue
         champs.append({
             "champ": champ,
@@ -470,6 +479,16 @@ def formulaire(snap, obj, pilote=COURANTE, tous=False):
             continue
         if not (tous and pilote_modifiable(obj)) and not applicable(obj, champ, pilote):
             continue
+        propres = CIBLES_PROPRES.get((obj.kind, champ))
+        valeur = _actuel(obj, champ, widget)
+        if propres:
+            cibles_champ = propres(obj)
+            # Rien à choisir et rien de choisi : un champ vide qu'on ne peut pas remplir
+            # n'a rien à faire dans le formulaire.
+            if not cibles_champ and not valeur:
+                continue
+        else:
+            cibles_champ = cibles(snap, LIENS[widget]) if widget in LIENS else []
         champs.append({
             "champ": champ,
             "widget": widget,
@@ -477,9 +496,9 @@ def formulaire(snap, obj, pilote=COURANTE, tous=False):
             "notice": NOTICES.get((obj.kind, champ)) or aide_perso(snap, obj.kind, champ),
             "portee": portee(obj.kind, champ),
             "regles": regles_pilote(obj.kind, champ),
-            "valeur": _actuel(obj, champ, widget),
+            "valeur": valeur,
             "options": options(snap, obj.kind, champ) if widget in ("select", "multi") else [],
-            "cibles": cibles(snap, LIENS[widget]) if widget in LIENS else [],
+            "cibles": cibles_champ,
         })
     return champs
 
@@ -954,6 +973,11 @@ class Redacteur:
             descr = modifiables[champ]
             if nouveau == descr["valeur"]:
                 continue
+            if (obj.kind, champ) in CIBLES_PROPRES and nouveau \
+                    and nouveau not in {c.id for c in descr["cibles"]}:
+                raise EcritureRefusee(
+                    f"{LIBELLES.get(champ, champ)} : l'adresse #{nouveau} n'est pas rattachée "
+                    f"à {obj.name}. Rattacher d'abord l'adresse au nœud (champ Node de l'IPAM).")
             changements.append(Changement(champ, descr["valeur"], nouveau))
             payload[champ] = _payload(descr["widget"], nouveau)
 

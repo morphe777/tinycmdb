@@ -30,6 +30,10 @@ Liens principaux :
 - une application regroupe des conteneurs — donc des stacks — et éventuellement des
   nœuds directs (une VM qui rend un service sans Docker) ;
 - une adresse appartient à un VLAN et pointe vers un nœud ;
+- un hôte Docker (rôle `Docker`) est interrogé par le collecteur sur son socket-proxy, à
+  l'adresse `Docker_IP` — l'une de *ses* adresses, rendue dans `liens.adresse_docker`. Vide,
+  c'est sa seule adresse s'il n'en a qu'une, sinon son nom. Un hôte Docker sans conteneur
+  est d'abord un hôte injoignable : regarde s'il a plusieurs adresses et aucune choisie ;
 - une machine physique a un `CPU` (lien vers le référentiel) et des composants
   (`Components`) ; un composant est installé dans un hôte (`Host`) et peut être attribué
   en passthrough à une VM (`Assigned_to`).
@@ -113,7 +117,7 @@ Chaque champ a une provenance, rendue par `lire` dans `provenance` :
 
 `lire` renvoie aussi `modifiables` : la liste exacte des champs que tu peux écrire sur
 cet objet. **Consulte-la avant d'écrire** — elle dépend de la ligne : une VM découverte
-par Proxmox n'expose que `Roles`, `Criticality`, `notes` et `Application`, alors qu'un
+par Proxmox n'expose que `Roles`, `Docker_IP`, `Criticality`, `notes` et `Application`, alors qu'un
 équipement saisi à la main expose tout.
 
 ## Comment s'y prendre
