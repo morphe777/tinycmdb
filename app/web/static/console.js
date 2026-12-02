@@ -310,6 +310,32 @@
   });
 })();
 
+// ---------------------------------------------------------------- champs selon un rôle
+// L'adresse du socket-proxy Docker ne vaut que pour un nœud au rôle Docker. Le rôle est
+// une liste à cocher qui peut changer dans la même saisie : la page suit les cases, et
+// comme plus haut un champ masqué est désactivé, donc absent de l'envoi.
+(function () {
+  document.querySelectorAll("[data-si-role]").forEach(function (bloc) {
+    var formulaire = bloc.closest("form");
+    if (!formulaire) { return; }
+    var role = bloc.dataset.siRole;
+    function appliquer() {
+      var present = false;
+      formulaire.querySelectorAll('input[name="champ.Roles"]').forEach(function (c) {
+        if (c.checked && c.value.toLowerCase() === role) { present = true; }
+      });
+      bloc.hidden = !present;
+      bloc.querySelectorAll("input, select, textarea, button").forEach(function (c) {
+        c.disabled = !present;
+      });
+    }
+    formulaire.addEventListener("change", function (e) {
+      if (e.target.name === "champ.Roles") { appliquer(); }
+    });
+    appliquer();
+  });
+})();
+
 // ---------------------------------------------------------------- tri des tableaux
 // Un clic sur l'intitulé d'une colonne trie le tableau, un second clic inverse le sens.
 // Le tri se fait sur la valeur lue, pas sur le texte brut : une adresse IP se compare

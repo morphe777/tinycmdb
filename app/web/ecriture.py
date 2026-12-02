@@ -356,6 +356,20 @@ LIENS = {"lien:node": "node", "lien:application": "application", "lien1:node": "
 # champ ne se propose qu'ensuite.
 CIBLES_PROPRES = {("node", "Docker_IP"): lambda obj: obj.ips}
 
+# Champs qui n'ont de sens qu'avec un rôle : l'adresse du socket-proxy ne sert qu'à un hôte
+# que le collecteur interroge, c'est-à-dire un nœud au rôle Docker. Ce n'est pas une
+# portée au sens de PILOTES (un seul champ qui décide, à un choix) : le rôle est une liste
+# à plusieurs choix, et il peut changer dans la même saisie que le champ qu'il ouvre.
+SELON_ROLE = {("node", "Docker_IP"): "docker"}
+
+
+def role_present(obj, role, roles=None):
+    """Le nœud porte-t-il ce rôle ? `roles` : la liste qui sort de la saisie en cours, si
+    elle change ; sinon celle qui est enregistrée. Sans égard à la casse : le libellé d'une
+    option se renomme, le collecteur ne compare pas autrement."""
+    actuels = obj.multi("Roles") if roles is None else roles
+    return any((r or "").lower() == role for r in actuels)
+
 
 def _simple(widget):
     """Lien vers une seule ligne (`lien1:…`) : un sélecteur, pas une liste à cocher."""
@@ -462,7 +476,7 @@ def cibles(snap, kind):
     return sorted(snap.by_kind.get(kind, {}).values(), key=lambda o: o.name.lower())
 
 
-def formulaire(snap, obj, pilote=COURANTE, tous=False):
+def formulaire(snap, obj, pilote=COURANTE, tous=False, roles=None):
     """Champs réellement modifiables sur cet objet, prêts à être rendus.
 
     Le filtre est `schema.editable()`, et lui seul : c'est la même fonction qui décide de
@@ -471,13 +485,17 @@ def formulaire(snap, obj, pilote=COURANTE, tous=False):
 
     `tous` garde aussi les champs sans objet pour la valeur actuelle du type (ou de la
     catégorie) : c'est le formulaire affiché, où la page les masque et les révèle selon le
-    choix fait. `pilote` évalue l'applicabilité pour une valeur qui est en train de changer.
+    choix fait. `pilote` évalue l'applicabilité pour une valeur qui est en train de changer,
+    `roles` de même pour les rôles (voir SELON_ROLE).
     """
     champs = []
     for champ, widget in champs_de(snap, obj.kind):
         if not schema.editable(obj.kind, champ, obj.source):
             continue
         if not (tous and pilote_modifiable(obj)) and not applicable(obj, champ, pilote):
+            continue
+        role = SELON_ROLE.get((obj.kind, champ))
+        if role and not tous and not role_present(obj, role, roles):
             continue
         propres = CIBLES_PROPRES.get((obj.kind, champ))
         valeur = _actuel(obj, champ, widget)
@@ -499,6 +517,7 @@ def formulaire(snap, obj, pilote=COURANTE, tous=False):
             "valeur": valeur,
             "options": options(snap, obj.kind, champ) if widget in ("select", "multi") else [],
             "cibles": cibles_champ,
+            "si_role": role,
         })
     return champs
 
@@ -966,8 +985,12 @@ class Redacteur:
                 "Champs non modifiables sur cette ligne : " + ", ".join(sorted(intrus))
                 + ". La fiche a peut-être changé depuis l'ouverture du formulaire.")
 
+        # Les rôles tels qu'ils sortent de cette saisie : cocher Docker et choisir l'adresse
+        # du socket-proxy se fait d'un seul envoi, le décocher laisse l'adresse de côté.
+        roles = [v for v in donnees.getlist("champ.Roles") if v] if "Roles" in portes else None
         retenus = [d for d in modifiables.values()
-                   if applicable(obj, d["champ"], valeur_pilote)]
+                   if applicable(obj, d["champ"], valeur_pilote)
+                   and (not d.get("si_role") or role_present(obj, d["si_role"], roles))]
         changements, payload = [], {}
         for champ, nouveau in _lire(snap, obj.kind, retenus, donnees).items():
             descr = modifiables[champ]

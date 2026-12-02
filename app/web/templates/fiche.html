@@ -128,7 +128,7 @@
            rejoignent les autres : un champ qu'on peut saisir doit être à portée. #}
         {% if edition %}
         {% for c in champs if c.champ not in noms_lignes and c.champ not in ('Name', 'stack') %}
-        <tr class="ligne-champ origine-ligne-manuel"{% if c.portee %} data-portee="{{ c.portee }}"{% endif %}>
+        <tr class="ligne-champ origine-ligne-manuel"{% if c.portee %} data-portee="{{ c.portee }}"{% endif %}{% if c.si_role %} data-si-role="{{ c.si_role }}"{% endif %}>
           <th>{{ c.libelle }}</th>
           <td>{{ m.champ_cellule(c) }}</td>
           {% if not origine_commune %}<td class="col-origine">{{ m.origine('manuel') }}</td>{% endif %}
@@ -160,7 +160,7 @@
           {{ rel("Périphériques attribués", m.liens(obj.devices) if obj.devices) }}
           {{ rel("Invités", m.liens(obj.children) if obj.children) }}
           {{ rel("Adresses", m.liens(obj.ips) if obj.ips) }}
-          {{ rel("Socket-proxy Docker", m.lien_ref(obj.docker_ip) if obj.docker_ip) }}
+          {{ rel("Socket-proxy Docker", m.lien_ref(obj.docker_ip) if obj.docker_ip and obj.multi('Roles')|map('lower')|select('equalto', 'docker')|list) }}
           {% set stacks = obj.containers|map(attribute='stack')|select|unique(attribute='key')|list %}
           {{ rel("Stacks hébergées", m.liens_stacks(stacks) if stacks) }}
           {{ rel("Applications", m.liens(obj.apps) if obj.apps) }}
