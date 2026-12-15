@@ -11,7 +11,7 @@ services:
     # Étiquette de version en plus de `latest` : sans elle, revenir à la version
     # précédente après une régression suppose de la reconstruire, donc de savoir à quel
     # commit — ce qui est précisément ce qu'on n'a plus sous la main ce jour-là.
-    image: ghcr.io/morphe777/tinycmdb:0.8.0
+    image: ghcr.io/morphe777/tinycmdb:0.9.0
     container_name: tinycmdb-collector
     # Le nom d'hôte, que Docker fixerait sinon à l'identifiant du conteneur — un hachis
     # illisible dans les journaux comme dans une invite de commande.
@@ -49,7 +49,7 @@ services:
   # commande différente : une seule construction, un seul jeu de dépendances.
   web:
     build: .
-    image: ghcr.io/morphe777/tinycmdb:0.8.0
+    image: ghcr.io/morphe777/tinycmdb:0.9.0
     container_name: tinycmdb-console
     hostname: tinycmdb-console
     restart: unless-stopped
@@ -65,8 +65,9 @@ services:
     ports:
       # Publié sur l'IP du VLAN management de l'hôte, jamais 0.0.0.0 : cette console
       # agrège tout l'inventaire, elle n'a rien à faire sur les autres segments.
-      # Remplacer par l'IP réelle de l'hôte (voir README.md).
-      - "192.0.2.11:8080:8080"
+      # L'adresse se pose dans .env (WEB_BIND_IP) ; à défaut, la console n'est joignable
+      # que depuis l'hôte lui-même.
+      - "${WEB_BIND_IP:-127.0.0.1}:8080:8080"
     # /livez et non /healthz : le premier ne répond que du process, le second charge
     # l'inventaire. Une base illisible (répertoire mal monté, droits) ferait redémarrer
     # la console en boucle pour une panne qu'un redémarrage n'arrange pas — et la page
