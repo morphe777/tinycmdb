@@ -9,10 +9,9 @@ doit refléter ce qui est actuellement en place, pas un historique. Ce qui n'est
 `RETIRE_GRACE_HOURS` est supprimé pour de bon, sauf les lignes `source=manual` — protégées
 indéfiniment, puisqu'une saisie manuelle a forcément une raison d'être.
 
-L'interface est restée celle du client Baserow d'origine (`fetch_all`, `build_cache`,
-`create_row`, `update_row`, `delete_row`), une table étant désignée par son nom (`node`,
-`container`…) plutôt que par un identifiant numérique. C'est ce qui a permis de passer à
-SQLite sans toucher aux règles ni aux passes de `main.py`.
+Une table est désignée par son nom (`node`, `container`…) dans toute l'interface
+(`fetch_all`, `build_cache`, `create_row`, `update_row`, `delete_row`) : les règles et les
+passes de `main.py` ne connaissent rien du SQL.
 
 Chaque écriture est sa propre transaction, et non chaque passe : une passe interroge le
 réseau entre deux écritures (ping, DNS, Docker, Trivy), et tenir le verrou d'écriture
@@ -31,7 +30,8 @@ ACTEUR = "collecteur"
 # la configuration a bougé — c'est la question « qu'est-ce qui a changé depuis mardi ? »,
 # la première d'un dépannage. Ceux-ci changent à chaque passe, ou au gré de la base de
 # vulnérabilités de Trivy, et noieraient le reste.
-MUETS = frozenset({"Last_seen", "Last_scan", "IP_int", "CVE_critical", "CVE_high"})
+MUETS = frozenset({"Last_seen", "Last_scan", "IP_int", "CVE_critical", "CVE_high",
+                   "Last_query", "Observed_since", "Last_check"})
 
 
 class Stockage:

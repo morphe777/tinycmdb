@@ -284,7 +284,8 @@
       <tr class="{{ 'ligne-crit' if e.remaining_hours < 12 }}">
         <td>{{ m.lien(e.obj) }}</td>
         <td>{{ {'node': 'nœud', 'container': 'conteneur', 'image': 'image',
-                'ipam': 'adresse'}[e.obj.kind] }}</td>
+                'ipam': 'adresse', 'composant': 'composant',
+                'dns': 'DNS'}[e.obj.kind] }}</td>
         <td data-tri="{{ e.seen.isoformat() if e.seen }}">{{ e.seen|datefr }} <span class="vide">({{ e.seen|ago }})</span></td>
         <td data-tri="{{ e.retard_hours }}">{{ e.retard_hours|hours }}</td>
         <td data-tri="{{ e.remaining_hours }}">{% if e.remaining_hours <= 0 %}<span class="badge badge-crit">au prochain passage</span>

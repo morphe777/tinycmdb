@@ -62,7 +62,7 @@ def _entier(valeur, nom):
 
 
 def _ids(valeur, nom):
-    """Un lien s'écrit comme Baserow l'acceptait : liste d'identifiants, liste de
+    """Un lien s'écrit de plusieurs façons : liste d'identifiants, liste de
     `{"id": …}`, identifiant seul, ou rien."""
     if valeur is None or valeur == "":
         return []
@@ -106,9 +106,10 @@ def simple(valeur):
 
 
 def _libelle(kind, ligne):
-    """Ce qui désigne une ligne au journal : sa clé naturelle, sauf pour un composant, dont
-    la clé (`pve1/pci/0000:01:00`) est technique et le nom parlant."""
-    if kind == "composant" and ligne.get("Name"):
+    """Ce qui désigne une ligne au journal : sa clé naturelle, sauf pour un composant ou
+    un enregistrement DNS, dont la clé (`pve1/pci/0000:01:00`) est technique et le nom
+    parlant."""
+    if kind in ("composant", "dns") and ligne.get("Name"):
         return ligne["Name"]
     return ligne.get(modele.table(kind).cle)
 

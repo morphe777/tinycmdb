@@ -58,6 +58,8 @@
 <span class="nat" title="processeur"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 2v2M10 2v2M6 12v2M10 12v2M2 6h2M2 10h2M12 6h2M12 10h2"/></svg></span>
 {%- elif obj.kind == 'composant' -%}
 <span class="nat" title="composant"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="12" height="7" rx="1"/><path d="M4.5 11v2M7 11v2M9.5 11v2M5 6.5h3"/></svg></span>
+{%- elif obj.kind == 'dns' -%}
+<span class="nat" title="nom DNS"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c3 3 3 8 0 11M8 2.5c-3 3-3 8 0 11"/></svg></span>
 {%- elif t -%}
 <span class="nat" title="{{ t }}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5"/></svg></span>
 {%- else -%}
@@ -87,8 +89,8 @@
 {%- endmacro %}
 
 {#
-  Un nœud suivi de son hôte parent. Un conteneur tourne sur `Docker-01`, mais `Docker-01` est
-  une VM sur `Pve1` : sans le deuxième maillon, on ne sait pas quelle machine réelle
+  Un nœud suivi de son hôte parent. Un conteneur tourne sur `docker-01`, mais `docker-01` est
+  une VM sur `pve-01` : sans le deuxième maillon, on ne sait pas quelle machine réelle
   tombe si elle tombe.
 #}
 {% macro chaine(n) -%}
@@ -490,7 +492,7 @@
   <form method="post" action="/supprimer/{{ prefixe }}/{{ obj.id }}" class="geste geste-danger">
     <p>Supprimer <b>{{ obj.name }}</b> pour de bon. Les liens qui pointaient vers cette ligne
       sont vidés ; son contenu reste lisible dans le <a href="/admin/journal">journal</a>.
-      {% if not obj.is_manual and obj.kind in ('node', 'container', 'image', 'ipam', 'composant') %}
+      {% if not obj.is_manual and obj.kind in ('node', 'container', 'image', 'ipam', 'composant', 'dns') %}
       Si le collecteur la voit encore, il la recréera à son prochain passage.{% endif %}</p>
     <label class="bascule"><input type="checkbox" name="confirme" value="1" required>
       je confirme la suppression</label>

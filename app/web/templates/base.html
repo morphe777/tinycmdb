@@ -72,6 +72,7 @@
                ('/stacks', 'Stacks', en_stacks)]) }}
     <a href="/applications" class="{{ 'actif' if chemin.startswith('/application') }}">Applications</a>
     <a href="/ipam" class="{{ 'actif' if chemin.startswith(('/ipam', '/vlan', '/ip/')) }}">IPAM</a>
+    <a href="/dns" class="{{ 'actif' if chemin.startswith('/dns') }}">DNS</a>
     <a href="/securite" class="{{ 'actif' if chemin.startswith('/securite') }}">Sécurité</a>
     {% set en_etat = chemin.startswith('/etat') %}
     {% set en_admin = chemin.startswith('/admin') %}

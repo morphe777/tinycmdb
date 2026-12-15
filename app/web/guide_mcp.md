@@ -2,7 +2,7 @@
 
 TinyCMDB est l'inventaire d'une infrastructure auto-hébergée : ce qui tourne, où, sur
 quel matériel, et à quoi ça sert. Une partie est **découverte** automatiquement (Proxmox,
-Docker, Trivy, Cup) par un collecteur qui repasse toutes les 15 minutes ; le reste est
+Docker, Pi-hole, Trivy, Cup) par un collecteur qui repasse toutes les 15 minutes ; le reste est
 **saisi** à la main — par l'interface web, par l'API, ou par toi.
 
 Ce guide est le même que celui de l'API REST (`GET /api/v1/guide`). Les outils de ce
@@ -20,9 +20,10 @@ serveur et les routes de l'API font exactement la même chose.
 | `application` | un service au sens métier                      | `Name`        | à la main uniquement |
 | `cpu`         | un **modèle** de processeur (référentiel)      | `Name`        | amorcé par Proxmox, puis à la main |
 | `composant`   | carte PCIe, disque, périphérique USB           | `UID`         | Proxmox, ou à la main (`Source = Manual`) |
+| `dns`         | un enregistrement DNS local (A, AAAA, CNAME)   | `UID`         | Pi-hole uniquement |
 
 Une **stack** n'est pas une table : c'est le regroupement des conteneurs d'un même projet
-Docker Compose sur un même hôte. Sa clé est `hôte/nom` (ex. `Docker-01/tinycmdb`).
+Docker Compose sur un même hôte. Sa clé est `hôte/nom` (ex. `docker-01/tinycmdb`).
 
 Liens principaux :
 - un nœud a un `parent` (son hyperviseur), des invités, des conteneurs, des adresses ;
@@ -38,6 +39,27 @@ Liens principaux :
 - une machine physique a un `CPU` (lien vers le référentiel) et des composants
   (`Components`) ; un composant est installé dans un hôte (`Host`) et peut être attribué
   en passthrough à une VM (`Assigned_to`).
+
+## Les DNS locaux
+
+Relevés sur Pi-hole, une ligne par couple nom + valeur (`Target` : l'adresse, ou le nom visé
+par un CNAME). `lire` et `contexte` rendent ce qui s'en déduit : `adresses_finales` (au bout
+des alias), les adresses IPAM, les machines, les applications. Une application est reliée
+d'elle-même quand son `URL` ou `URL 2` porte le nom ; sinon, pose `Application` sur
+l'enregistrement. Derrière un reverse proxy, l'adresse mène au proxy : c'est l'application
+qui dit le vrai service.
+
+`constats` liste ce qui cloche, avec les mêmes clés que les files de `a_traiter` :
+- `dns-ip-inconnue` : adresse absente de l'IPAM — machine disparue, **ou** équipement jamais
+  saisi. Ne conclus pas sans vérifier ;
+- `dns-cible-inconnue` : CNAME vers un nom qui n'existe pas localement ;
+- `dns-inutilise` : aucune requête depuis 30 jours. `Last_query` est la dernière connue,
+  cherchée entre `Observed_since` et `Last_check` ; ces champs vides, l'usage n'a pas été
+  mesuré. Une supervision qui interroge un nom le fait paraître utilisé ;
+- `dns-sans-lien` : ni application, ni machine de ce nom, ni cible d'un alias.
+
+La file `apps-sans-dns` fait l'inverse : des applications dont l'URL n'a pas de DNS local.
+La CMDB ne modifie pas Pi-hole : propose la correction, elle se fait là-bas.
 
 ## Les mises à jour d'images
 
@@ -159,8 +181,9 @@ modifiée, un disque dont la santé SMART se dégrade). Devant une panne, commen
 (`type`, `id`) ou à un champ (`champ="Status"`). Les `Last_seen` et les compteurs de CVE
 n'y figurent pas.
 
-Pour un point de situation : `a_traiter` (files d'action : CVE critiques sans
-application, stacks sans rattachement, mises à jour disponibles…), `sursis` (lignes que
+Pour un point de situation : `a_traiter` (files d'action : CVE critiques, mises
+à jour disponibles, conteneurs sans stack — `standalone` —, stacks sans application —
+`stacks-no-app`… ; `nombre` est le total, `objets` les 50 premiers), `sursis` (lignes que
 le collecteur ne voit plus et qui seront supprimées), `etat` (santé du collecteur, de la
 base, des sauvegardes, des sources).
 
@@ -182,8 +205,8 @@ l'administration de la console, pas par l'API. Ne devine pas un libellé, lis `s
 
 - **Supprimer** une ligne : réservé à l'interface, avec confirmation humaine.
 - **Écrire un champ auto ou enrichi** : il serait écrasé au passage suivant.
-- **Créer un conteneur ou une image** : ce sont des faits Docker, le collecteur seul
-  les connaît.
+- **Créer un conteneur, une image ou un DNS** : ce sont des faits de Docker et de Pi-hole,
+  le collecteur seul les connaît.
 - **Chercher sur Internet à la place de la CMDB** : ce n'est pas interdit, mais ce que tu
   trouves (les caractéristiques d'un modèle, par exemple) a sa place dans le référentiel
   — propose de l'y écrire, pour que la question ne se repose pas.

@@ -281,7 +281,7 @@ h2 .compte { font-weight: 400; font-size: 13px; color: var(--encre-3); }
 .objlink { display: inline-flex; align-items: baseline; }
 
 
-/* Un nœud et son hôte parent : Docker-01 « sur » Pve1. */
+/* Un nœud et son hôte parent : docker-01 « sur » pve-01. */
 .chaine { display: inline-flex; align-items: baseline; gap: 5px; margin-right: 14px; }
 .chaine-sur { color: var(--encre-3); font-size: 11.5px; margin: 0 5px; white-space: nowrap; }
 

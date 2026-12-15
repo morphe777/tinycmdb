@@ -1,7 +1,7 @@
 """Instantané complet de la CMDB en mémoire, et le graphe qui va avec.
 
-Les tables sont lues d'un coup depuis SQLite (`cmdb.depot`), dans la forme héritée de
-Baserow — les liens reviennent sous forme `[{"id": 12, "value": "docker-01"}]` — et le
+Les tables sont lues d'un coup depuis SQLite (`cmdb.depot`), dans une forme
+commune — les liens reviennent sous forme `[{"id": 12, "value": "docker-01"}]` — et le
 graphe est reconstruit ici, une fois, pour tout le monde. Plutôt que d'écrire une requête
 par écran, chaque écran lit le même graphe : il tient en mémoire sans effort.
 
@@ -14,6 +14,7 @@ Rien n'est écrit depuis ce module : il ne connaît que `lire_tout`.
 
 import ipaddress
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -48,7 +49,11 @@ URL_PREFIX = {
     "application": "application",
     "cpu": "cpu",
     "composant": "composant",
+    "dns": "dns",
 }
+
+# Jours sans requête au-delà desquels un nom DNS est dit inutilisé (décision du 2026-12-15).
+DNS_INUTILISE_JOURS = 30
 
 # Domaines de l'écran Infrastructure, dans l'ordre d'affichage. Adossés à Node.Type, qui
 # est le seul axe que le schéma fournit déjà — pas à un classement parallèle qu'il faudrait
@@ -69,7 +74,7 @@ DOMAINS = [
 
 
 # Teintes des listes déroulantes. Les couleurs sont nommées ("blue", "dark-red",
-# "light-green"… — la convention de Baserow, reprise telle quelle) ; on n'en retient que la
+# "light-green"…) ; on n'en retient que la
 # famille, et une seule valeur par famille, choisie assez médiane pour rester lisible sur
 # fond clair comme sur fond sombre. La déclinaison claire/foncée est ignorée : à l'échelle d'une étiquette de douze pixels, elle
 # ne distingue rien et casse le contraste d'un des deux thèmes.
@@ -106,8 +111,7 @@ def _links(row, field):
 
 
 def _num(row, field):
-    """Un nombre, qu'il arrive en entier ou en chaîne ("0", "63") — comme le rendait
-    Baserow. Trier des chaînes donnerait un ordre alphabétique — 9 après 63."""
+    """Un nombre, qu'il arrive en entier ou en chaîne ("0", "63"). Trier des chaînes donnerait un ordre alphabétique — 9 après 63."""
     value = row.get(field)
     if value in (None, ""):
         return None
@@ -256,8 +260,6 @@ class Snapshot:
         self.perso = perso or {}
         self.parametres = parametres or {}
 
-        # `.get` : une reprise Baserow construit aussi un instantané, à partir des seules
-        # tables que Baserow connaissait.
         lignes = lambda kind: rows_by_kind.get(kind, [])
         self.nodes = [Obj("node", r, "Name") for r in lignes("node")]
         self.containers = [Obj("container", r, "Name") for r in lignes("container")]
@@ -267,6 +269,7 @@ class Snapshot:
         self.apps = [Obj("application", r, "Name") for r in lignes("application")]
         self.cpus = [Obj("cpu", r, "Name") for r in lignes("cpu")]
         self.composants = [Obj("composant", r, "Name") for r in lignes("composant")]
+        self.dns = [Obj("dns", r, "Name") for r in lignes("dns")]
         for c in self.composants:
             # Un composant saisi sans nom reste désignable : par son modèle, sinon sa clé.
             if not c.get("Name"):
@@ -281,10 +284,12 @@ class Snapshot:
             "application": {o.id: o for o in self.apps},
             "cpu": {o.id: o for o in self.cpus},
             "composant": {o.id: o for o in self.composants},
+            "dns": {o.id: o for o in self.dns},
         }
 
         self._link_graph()
         self._marquer_perdus()
+        self._lier_dns()
         self._sort()
         self.queues = _build_queues(self)
 
@@ -403,6 +408,68 @@ class Snapshot:
                                 key=lambda s: s.name.lower())
             app.hors_stack = [c for c in app.containers if not c.stack]
 
+    def _lier_dns(self):
+        """DNS -> adresse -> machine, et DNS -> application.
+
+        Tout se déduit : l'adresse par sa valeur, un CNAME en suivant sa cible, et
+        l'application par son URL, qui porte déjà le nom. Seul un nom qui n'apparaît dans
+        aucune URL demande un lien à la main. Après `_marquer_perdus` : ce que Pi-hole ne
+        montre plus n'est plus une anomalie à traiter.
+        """
+        ips = {}
+        for ip in self.ips:
+            ip.dns = []
+            ips[_ip_to_int(ip.get("Address"))] = ip
+        ips.pop(None, None)
+        for obj in self.nodes + self.apps:
+            obj.dns = []
+        par_nom = {}
+        for d in self.dns:
+            d.alias = []
+            par_nom.setdefault(d.name, []).append(d)
+
+        def arrivee(d, vus):
+            """Les enregistrements A/AAAA auxquels mène celui-ci, au bout des CNAME."""
+            if d.sel("Type") != "CNAME":
+                return [d]
+            if d.id in vus:
+                return []  # deux alias qui se renvoient l'un à l'autre
+            return [f for c in _dns_pour(par_nom, d.get("Target")) for f in arrivee(c, vus | {d.id})]
+
+        for d in self.dns:
+            d.cibles = _dns_pour(par_nom, d.get("Target")) if d.sel("Type") == "CNAME" else []
+            for cible in d.cibles:
+                if not d.perdu:
+                    cible.alias.append(d)
+            finaux = arrivee(d, frozenset())
+            d.adresses = sorted({f.get("Target") for f in finaux if f.get("Target")})
+            d.ips = [ips[a] for a in map(_ip_to_int, d.adresses) if a in ips]
+            d.nodes = list({ip.node.id: ip.node for ip in d.ips if ip.node}.values())
+            d.apps_directes = self._resolve("application", d.row, "Application")
+            d.apps = list(d.apps_directes)
+
+        # Domaines servis localement : le parent de chaque nom (« home.test » pour
+        # « wiki.home.test »). Une URL d'un autre domaine n'a rien à faire dans Pi-hole.
+        actifs = {n: [d for d in ds if not d.perdu] for n, ds in par_nom.items()}
+        actifs = {n: ds for n, ds in actifs.items() if ds}
+        domaines = {n.split(".", 1)[1] for n in actifs if "." in n}
+        self.apps_sans_dns = []
+        for app in self.apps:
+            hotes = {h for h in (_hote_url(app.get("URL")), _hote_url(app.get("URL 2"))) if h}
+            for hote in sorted(hotes):
+                trouves = _dns_pour(actifs, hote)
+                for d in trouves:
+                    if app not in d.apps:
+                        d.apps.append(app)
+                if not trouves and "." in hote and hote.split(".", 1)[1] in domaines \
+                        and app not in self.apps_sans_dns:
+                    self.apps_sans_dns.append(app)
+
+        for d in self.dns:
+            for obj in d.ips + d.nodes + d.apps:
+                obj.dns.append(d)
+            d.constats = [] if d.perdu else _constats_dns(d)
+
     def _sort(self):
         key = lambda o: o.name.lower()
         self.nodes.sort(key=key)
@@ -433,8 +500,11 @@ class Snapshot:
             vlan.ips.sort(key=_ordre_ip)
         self.cpus.sort(key=key)
         self.composants.sort(key=_ordre_composant)
+        self.dns.sort(key=key)
+        for obj in self.nodes + self.ips + self.apps:
+            obj.dns.sort(key=key)
         for node in self.nodes:
-            # Par nom : on cherche « Docker-01 » dans la liste, pas le vmid 101.
+            # Par nom : on cherche « docker-01 » dans la liste, pas le vmid 101.
             node.children.sort(key=lambda n: n.name.lower())
             node.ips.sort(key=_ordre_ip)
             node.containers.sort(key=key)
@@ -453,7 +523,8 @@ class Snapshot:
         assets de la même table, et non l'âge absolu. Un collecteur à l'arrêt ne fait
         disparaître personne.
         """
-        for population in (self.nodes, self.containers, self.images, self.ips, self.composants):
+        for population in (self.nodes, self.containers, self.images, self.ips, self.composants,
+                           self.dns):
             for obj in population:
                 obj.perdu = False
             autos = [o for o in population if not o.is_manual and o.dt("Last_seen")]
@@ -634,7 +705,8 @@ class Snapshot:
         """
         now = datetime.now(timezone.utc)
         out = []
-        for population in (self.nodes, self.containers, self.images, self.ips, self.composants):
+        for population in (self.nodes, self.containers, self.images, self.ips, self.composants,
+                           self.dns):
             autos = [o for o in population if not o.is_manual and o.dt("Last_seen")]
             if not autos:
                 continue
@@ -697,6 +769,12 @@ class Snapshot:
                                else f"le socket-proxy de {host}, port 2375",
             })
 
+        if self.dns:
+            rows.append({"name": "Pi-hole → DNS", "seen": latest(self.dns),
+                         "count": len(self.dns), "cadence": self.cfg.INTERVAL_NODES,
+                         "cle": "pihole",
+                         "ou_regarder": "PIHOLE_URL et PIHOLE_PASSWORD, et le journal du "
+                                        "collecteur : il y dit ce que Pi-hole a répondu"})
         rows.append({"name": "Docker → Images", "seen": latest(self.images),
                      "count": len(self.images), "cadence": self.cfg.INTERVAL_CONTAINERS,
                      "cle": "images",
@@ -866,6 +944,8 @@ class Snapshot:
                           image.get("Tag"), image.get("Digest_local"), image.get("Available_version")]
         for ip in self.ips:
             yield ip, [ip.name, ip.get("MAC"), ip.get("Hostname"), ip.get("FQDN"), ip.get("Vendor")]
+        for d in self.dns:
+            yield d, [d.name, d.get("Target"), " ".join(d.adresses), d.get("Notes")]
         for app in self.apps:
             yield app, [app.name, " ".join(app.multi("Capability")), app.get("URL"), app.get("Notes")]
         for vlan in self.vlans:
@@ -901,10 +981,12 @@ def _build_queues(snap):
 
     containers_down = [c for c in snap.containers if c.sel("Status") in ("Exited", "Restarting")]
     containers_no_app = [c for c in snap.containers if not c.apps]
+    stacks_no_app = [s for s in snap.stacks if not s.apps]
     containers_standalone = [c for c in snap.containers if c.sel("Type") == "Container"]
 
     ip_to_check = [i for i in snap.ips if i.sel("Status") == "To check"]
     nodes_no_ip = [n for n in snap.nodes if not n.ips]
+    dns = lambda constat: [d for d in snap.dns if constat in d.constats]
     apps_empty = [a for a in snap.apps if not a.containers and not a.vms]
 
     return [
@@ -926,10 +1008,28 @@ def _build_queues(snap):
         _q("ip-check", "Adresses IP marquées « à vérifier »",
            "statut posé à la main, jamais par le collecteur",
            "warn", ip_to_check, "adresses"),
+        _q("dns-ip-inconnue", "DNS vers une adresse absente de l'IPAM",
+           "la machine a disparu, ou son adresse reste à saisir dans l'IPAM",
+           "warn", dns("dns-ip-inconnue"), "noms"),
+        _q("dns-cible-inconnue", "CNAME sans cible connue",
+           "l'alias vise un nom qui n'existe pas dans les DNS locaux",
+           "warn", dns("dns-cible-inconnue"), "noms"),
+        _q("apps-sans-dns", "Applications dont l'URL n'a pas de DNS local",
+           "l'URL est dans un domaine servi par Pi-hole, mais aucun enregistrement n'y mène",
+           "warn", snap.apps_sans_dns, "applications"),
+        _q("dns-inutilise", "DNS sans requête depuis %d jours" % DNS_INUTILISE_JOURS,
+           "candidats au ménage dans Pi-hole, après vérification",
+           "info", dns("dns-inutilise"), "noms"),
+        _q("dns-sans-lien", "DNS sans rôle connu",
+           "ni application, ni machine de ce nom, ni cible d'un alias",
+           "info", dns("dns-sans-lien"), "noms"),
+        _q("stacks-no-app", "Stacks sans application associée",
+           "sans application, ni criticité ni consigne : rien ne dit ce qu'on casse en les arrêtant",
+           "info", stacks_no_app, "stacks"),
         _q("containers-no-app", "Conteneurs rattachés à aucune application",
            "le lien est manuel : sans lui, impossible de savoir ce qu'une CVE menace vraiment",
            "info", containers_no_app, "conteneurs"),
-        _q("standalone", "Conteneurs lancés hors de tout docker compose",
+        _q("standalone", "Conteneurs sans stack, lancés hors de tout docker compose",
            "rien ne les redéploie à l'identique en cas de perte de l'hôte",
            "info", containers_standalone, "conteneurs"),
         _q("nodes-no-ip", "Nœuds sans aucune adresse IP connue",
@@ -942,6 +1042,67 @@ def _build_queues(snap):
            "sans ressource, une application n'a plus lieu d'exister",
            "info", apps_empty, "applications"),
     ]
+
+
+# --------------------------------------------------------------------------- DNS
+
+def _hote_url(url):
+    """Nom d'hôte d'une URL d'application ; None si elle désigne une adresse IP."""
+    try:
+        hote = (urlsplit((url or "").strip()).hostname or "").rstrip(".")
+    except ValueError:
+        return None
+    return None if not hote or _ip_to_int(hote) is not None else hote
+
+
+def _dns_pour(par_nom, nom):
+    """Enregistrements qui répondent pour ce nom : le sien, sinon le joker le plus proche."""
+    nom = (nom or "").lower()
+    if nom in par_nom:
+        return par_nom[nom]
+    while "." in nom:
+        nom = nom.split(".", 1)[1]
+        if f"*.{nom}" in par_nom:
+            return par_nom[f"*.{nom}"]
+    return []
+
+
+def _nom_de_machine(d):
+    """Le nom est-il celui de la machine où il mène ? Comparé aux seuls noms de nœud : le
+    `Hostname` de l'IPAM vient du DNS lui-même, il donnerait toujours raison au DNS."""
+    reduit = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())
+    candidats = {reduit(d.name), reduit(d.name.split(".")[0])}
+    return any(reduit(n.name) in candidats for n in d.nodes if reduit(n.name))
+
+
+def dns_jours_sans_requete(d):
+    """Jours écoulés sans requête, au moment de la dernière mesure ; None si non mesuré.
+
+    Compté jusqu'à la dernière mesure et non jusqu'à maintenant : une mesure en panne ne
+    doit pas faire passer tous les noms pour inutilisés.
+    """
+    mesure, debut = d.dt("Last_check"), d.dt("Observed_since")
+    if not mesure or not debut:
+        return None
+    return (mesure - max(debut, d.dt("Last_query") or debut)).total_seconds() / 86400
+
+
+def _constats_dns(d):
+    """Ce qui cloche sur un enregistrement : les clés des files où il figure."""
+    constats = []
+    if d.sel("Type") == "CNAME":
+        # Un alias vers une adresse inconnue n'est pas compté deux fois : c'est
+        # l'enregistrement visé qui est à corriger.
+        if not d.adresses:
+            constats.append("dns-cible-inconnue")
+    elif not d.ips:
+        constats.append("dns-ip-inconnue")
+    jours = dns_jours_sans_requete(d)
+    if jours is not None and jours >= DNS_INUTILISE_JOURS:
+        constats.append("dns-inutilise")
+    if not d.apps and not d.alias and not _nom_de_machine(d):
+        constats.append("dns-sans-lien")
+    return constats
 
 
 # --------------------------------------------------------------------------- utilitaires réseau

@@ -120,7 +120,19 @@ def objet(snap, obj):
             "processeur": cpu_resume(obj.cpu, obj.num("Sockets")),
             "composants": _resumes(obj.composants),
             "peripheriques_attribues": _resumes(obj.devices),
+            "dns": _resumes(obj.dns),
         }
+    elif k == "dns":
+        sortie["liens"] = {
+            "adresses": _resumes(obj.ips), "noeuds": _resumes(obj.nodes),
+            "cibles": _resumes(obj.cibles), "alias": _resumes(obj.alias),
+            "applications": _resumes(obj.apps),
+            "applications_directes": _resumes(obj.apps_directes),
+        }
+        sortie["adresses_finales"] = obj.adresses
+        sortie["constats"] = obj.constats
+        jours = store.dns_jours_sans_requete(obj)
+        sortie["jours_sans_requete"] = None if jours is None else int(jours)
     elif k == "cpu":
         sortie["liens"] = {"noeuds": _resumes(obj.nodes)}
     elif k == "composant":
@@ -137,14 +149,15 @@ def objet(snap, obj):
             "applications": _resumes({a.id: a for c in obj.containers for a in c.apps}.values()),
         }
     elif k == "ipam":
-        sortie["liens"] = {"noeud": resume(obj.node), "vlan": resume(obj.vlan)}
+        sortie["liens"] = {"noeud": resume(obj.node), "vlan": resume(obj.vlan),
+                           "dns": _resumes(obj.dns)}
     elif k == "vlan":
         sortie["liens"] = {"adresses": _resumes(obj.ips)}
     elif k == "application":
         sortie["liens"] = {
             "hotes": _resumes(obj.hosts), "noeuds_directs": _resumes(obj.vms),
             "stacks": _resumes(obj.stacks), "conteneurs": _resumes(obj.containers),
-            "images": _resumes(obj.images),
+            "images": _resumes(obj.images), "dns": _resumes(obj.dns),
         }
         sortie["cve"] = {"critiques": obj.cve_critical, "hautes": obj.cve_high,
                          "mises_a_jour": obj.updates}
@@ -299,6 +312,9 @@ def contexte(snap, obj):
         sortie["attribue_a"] = _noeud_compact(snap, obj.assigned, materiel=False)
     elif k == "cpu":
         sortie["noeuds"] = [_noeud_compact(snap, n, materiel=False) for n in obj.nodes]
+    elif k == "dns":
+        sortie["noeuds"] = [_noeud_compact(snap, n, materiel=False) for n in obj.nodes]
+        sortie["applications"] = [ligne_liste(snap, a, vides=False) for a in obj.apps]
     elif k == "ipam":
         sortie["noeud"] = _noeud_compact(snap, obj.node)
         sortie["vlan"] = ligne_liste(snap, obj.vlan, vides=False) if obj.vlan else None
@@ -382,7 +398,7 @@ def etat(snap):
                    "stacks": len(snap.stacks), "images": len(snap.images),
                    "adresses": len(snap.ips), "vlan": len(snap.vlans),
                    "applications": len(snap.apps), "processeurs": len(snap.cpus),
-                   "composants": len(snap.composants), **snap.totals},
+                   "composants": len(snap.composants), "dns": len(snap.dns), **snap.totals},
     }
 
 

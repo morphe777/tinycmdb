@@ -1,12 +1,11 @@
 -- Schéma initial de TinyCMDB sur SQLite.
 --
--- Les six tables de l'inventaire, typées, avec de vraies clés étrangères : ce que Baserow
--- appelait un « link_row » est ici une colonne qui pointe vers une ligne, ou une table de
--- liaison quand le lien est multiple. Les noms de colonne sont internes ; le reste de la
+-- Les six tables de l'inventaire, typées, avec de vraies clés étrangères : un lien est
+-- une colonne qui pointe vers une ligne, ou une table de liaison quand il est multiple. Les noms de colonne sont internes ; le reste de la
 -- CMDB parle en noms de champ, voir cmdb/modele.py.
 --
--- Une clé naturelle par table, unique : Baserow n'en imposait aucune, et deux lignes pour
--- une même adresse rendaient l'inventaire faux plutôt qu'incomplet.
+-- Une clé naturelle par table, unique : deux lignes pour une même adresse rendraient
+-- l'inventaire faux plutôt qu'incomplet.
 
 CREATE TABLE option (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -141,8 +140,7 @@ CREATE TABLE choix (
     PRIMARY KEY (tab, champ, ligne_id, option_id)
 );
 
--- Champs ajoutés depuis l'administration. Ce qui remplace « ajouter un champ dans
--- Baserow » : les champs dont le code dépend restent des colonnes, le reste vit ici.
+-- Champs ajoutés depuis l'administration. Les champs dont le code dépend restent des colonnes, le reste vit ici.
 CREATE TABLE champ_perso (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
     tab   TEXT NOT NULL,
@@ -230,8 +228,7 @@ CREATE TRIGGER application_menage AFTER DELETE ON application BEGIN
         AND champ_id IN (SELECT id FROM champ_perso WHERE tab = 'application');
 END;
 
--- Options de départ, pour une installation neuve. Une reprise depuis Baserow les remplace
--- par celles de la base d'origine, couleurs comprises.
+-- Options de départ, pour une installation neuve.
 INSERT INTO option (tab, champ, valeur, couleur, ordre) VALUES
     ('node', 'Type', 'Physical', 'blue', 1), ('node', 'Type', 'VM', 'green', 2),
     ('node', 'Type', 'LXC', 'orange', 3), ('node', 'Type', 'Appliance', 'red', 4),

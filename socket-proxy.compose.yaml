@@ -1,5 +1,5 @@
-# Référence à déployer sur CHAQUE hôte Docker à inventorier, pas sur docker-01
-# uniquement. Le collecteur ne doit jamais parler au socket Docker en direct :
+# Référence à déployer sur CHAQUE hôte Docker à inventorier, pas sur un seul
+# d'entre eux. Le collecteur ne doit jamais parler au socket Docker en direct :
 # c'est équivalent à root. Ce proxy n'expose que containers/images, en lecture seule.
 services:
   socket-proxy:

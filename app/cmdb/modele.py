@@ -1,7 +1,7 @@
-"""Le modèle de données : huit tables, et la forme de chacun de leurs champs.
+"""Le modèle de données : neuf tables, et la forme de chacun de leurs champs.
 
 Les noms de champ sont ceux que la CMDB emploie partout — gabarits, collecteur, règles de
-provenance (`web/schema.py`), CSV, API et MCP. Ils viennent de Baserow et sont gardés
+provenance (`web/schema.py`), CSV, API et MCP. Ils sont gardés
 tels quels, majuscules et espaces compris (`URL 2`, `Application - Stack`) : un seul
 vocabulaire d'un bout à l'autre, plutôt qu'une table de traduction à tenir à jour entre le
 stockage et le reste.
@@ -15,11 +15,11 @@ Types de champ :
 - `select` : une option de la table `option`, rendue `{"id", "value", "color"}` ;
 - `multi` : plusieurs options, rendues en liste de la même forme ;
 - `lien` : une ligne d'une autre table, colonne de clé étrangère, rendue
-  `[{"id", "value"}]` — une liste, comme Baserow, pour que le graphe ne distingue pas un
+  `[{"id", "value"}]` — une liste, pour que le graphe ne distingue pas un
   lien simple d'un lien multiple ;
 - `liens` : plusieurs lignes, par une table de liaison ;
 - `inverse` : l'autre extrémité d'un `lien` ou de `liens`, calculée à la lecture et jamais
-  écrite. Elle n'existe que pour garder la symétrie que Baserow offrait.
+  écrite. Elle n'existe que pour lire un lien depuis ses deux bouts.
 
 Les champs personnalisés, créés depuis l'administration, prennent les mêmes types sauf
 `lien`, `liens` et `inverse`.
@@ -42,7 +42,7 @@ TYPES_PERSO = {
 }
 
 # Familles de couleur proposées pour une option. Ce sont celles que la console sait
-# afficher (`web/store.py:_TEINTES`) ; les déclinaisons de Baserow (`light-blue`,
+# afficher (`web/store.py:_TEINTES`) ; les déclinaisons (`light-blue`,
 # `darker-red`) restent lisibles, elles se ramènent à leur famille.
 COULEURS = ("blue", "cyan", "green", "yellow", "orange", "red", "brown", "purple",
             "pink", "gray")
@@ -226,10 +226,26 @@ TABLES = {
         Champ("Last_seen", "horodatage", "last_seen"),
         Champ("Notes", "long", "notes"),
     ]),
+    # Enregistrements DNS locaux, relevés sur Pi-hole (migration 006). L'adresse IPAM et la
+    # machine visées se déduisent de `Target` à la lecture (web/store.py).
+    "dns": _t("dns", "dns", "DNS", "enregistrement DNS", "UID", [
+        Champ("UID", "texte", "uid"),
+        Champ("Name", "texte", "name"),
+        Champ("Type", "select", "type"),
+        Champ("Target", "texte", "target"),
+        Champ("TTL", "entier", "ttl"),
+        Champ("Last_query", "horodatage", "last_query"),
+        Champ("Observed_since", "horodatage", "observed_since"),
+        Champ("Last_check", "horodatage", "last_check"),
+        Champ("Last_seen", "horodatage", "last_seen"),
+        Champ("Application", "liens", None, "application",
+              ("dns_application", "dns_id", "application_id")),
+        Champ("Notes", "long", "notes"),
+    ]),
 }
 
 # Ordre d'écriture et de lecture : une table avant celles qui la référencent.
-ORDRE = ("vlan", "application", "cpu", "node", "image", "container", "ipam", "composant")
+ORDRE = ("vlan", "application", "cpu", "node", "image", "container", "ipam", "composant", "dns")
 
 
 def table(kind):
@@ -272,6 +288,7 @@ OPTIONS_PROTEGEES = {
     ("composant", "Category"): {"Network", "Wireless", "Disk", "Storage controller", "GPU",
                                 "Accelerator", "USB controller", "USB device", "Other"},
     ("composant", "Bus"): {"PCIe", "NVMe", "SATA", "USB", "Other"},
+    ("dns", "Type"): {"A", "AAAA", "CNAME"},
 }
 
 

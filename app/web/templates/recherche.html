@@ -4,7 +4,7 @@
 
 {% set types = {'node': 'nœud', 'container': 'conteneur', 'image': 'image',
                 'ipam': 'adresse', 'vlan': 'VLAN', 'application': 'application',
-                'stack': 'stack'} %}
+                'stack': 'stack', 'dns': 'DNS'} %}
 
 {% block contenu %}
 <div class="page">
@@ -15,7 +15,7 @@
         {% else %}Recherche globale{% endif %}
       {% call m.aide("Portée de la recherche") %}
         <p>La recherche porte simultanément sur les nœuds, conteneurs, images, adresses,
-          VLAN, applications et stacks.</p>
+          VLAN, applications, stacks et noms DNS.</p>
         <p>Sont interrogés les noms, mais aussi les adresses IP et MAC, les noms d'hôte,
           les empreintes d'image, les systèmes d'exploitation, les rôles, les ports et les
           chemins de déploiement.</p>
@@ -42,6 +42,7 @@
           {% elif o.kind == 'image' %}{{ o.get('Registry') }}{% if o.get('Tag') %} · {{ o.get('Tag') }}{% endif %}
           {% elif o.kind == 'ipam' %}{% if o.get('Hostname') %}{{ o.get('Hostname') }}{% endif %}
             {% if o.get('Vendor') %} · {{ o.get('Vendor') }}{% endif %}
+          {% elif o.kind == 'dns' %}{{ o.sel('Type') }} · {{ o.get('Target') }}
           {% elif o.kind == 'vlan' %}{{ o.get('subnet') }}
           {% elif o.kind == 'application' %}{{ o.containers|length }} conteneurs
           {% elif o.kind == 'stack' %}{% if o.host %}sur {{ o.host.name }} · {% endif %}{{ o.containers|length }} conteneurs

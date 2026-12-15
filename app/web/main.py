@@ -218,6 +218,12 @@ FICHE_FIELDS = {
         ("Status", "select"), ("Criticality", "select"), ("Capability", "multi"),
         ("URL", "url"), ("URL 2", "url"), ("Doc", "url"), ("Notes", "long"),
     ],
+    "dns": [
+        ("Type", "select"), ("Target", "mono"), ("TTL", "unit:s"),
+        ("Last_query", "datetime"), ("Observed_since", "datetime"),
+        ("Last_check", "datetime"), ("UID", "mono"), ("Last_seen", "datetime"),
+        ("Notes", "long"),
+    ],
     "vlan": [
         ("vlan_id", "text"), ("subnet", "mono"), ("gateway", "mono"),
         ("zone", "select"), ("dhcp", "bool"), ("dhcp_range", "mono"),
@@ -577,6 +583,20 @@ def composant_detail(request: Request, obj_id: int, edition: int = Query(0),
                    cree=cree)
 
 
+@app.get("/dns")
+def dns(request: Request):
+    """Les enregistrements DNS locaux, et les files d'audit qui les concernent."""
+    snap = snapshot()
+    return render(request, "dns.html", snap,
+                  audits=[q for q in snap.queues if "dns" in q["key"]])
+
+
+@app.get("/dns/{obj_id}")
+def dns_detail(request: Request, obj_id: int, edition: int = Query(0),
+               enregistres: int = Query(-1)):
+    return _detail(request, "dns", obj_id, edition=edition, enregistres=enregistres)
+
+
 def _vue_materiel(request, nouveau="", hote=None, creation_erreur=None, creation=None,
                   code=200):
     """Le parc matériel : le référentiel des processeurs, puis les composants machine par
@@ -822,7 +842,7 @@ async def supprimer(request: Request, prefixe: str, obj_id: int):
     retour = {"node": "/infra", "container": "/stacks", "image": "/securite",
               "ipam": f"/vlan/{obj.vlan.id}" if kind == "ipam" and obj.vlan else "/ipam",
               "vlan": "/ipam", "application": "/applications",
-              "cpu": "/materiel", "composant": "/materiel"}[kind]
+              "cpu": "/materiel", "composant": "/materiel", "dns": "/dns"}[kind]
     return RedirectResponse(retour, status_code=303)
 
 

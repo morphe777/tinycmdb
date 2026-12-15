@@ -99,7 +99,7 @@ def creer(data, redacteur):
     def schema(type: str | None = None) -> dict:
         """Tables et champs : nom exact, type, provenance possible (auto / enrichi / manuel)
         et, pour les listes, les options admises. `type` limite la réponse à un type :
-        noeud, conteneur, image, ip, vlan, application, cpu ou composant."""
+        noeud, conteneur, image, ip, vlan, application, cpu, composant ou dns."""
         _courant()
         try:
             return exposition.schema_public(snap(), type)
@@ -110,7 +110,7 @@ def creer(data, redacteur):
     def rechercher(texte: str) -> dict:
         """Recherche dans tout l'inventaire : nom, IP, MAC, FQDN, OS, ports, stack, chemin
         de compose, image, rôle, processeur, carte mère, composant (modèle, chipset, numéro
-        de série)… Renvoie au plus 60 références {type, id, nom}."""
+        de série), nom DNS… Renvoie au plus 60 références {type, id, nom}."""
         _courant()
         if len((texte or "").strip()) < 2:
             raise ToolError("Deux caractères au moins.")
@@ -121,7 +121,7 @@ def creer(data, redacteur):
                champs: list[str] | None = None, vides: bool = False, limite: int = 50,
                depart: int = 0) -> dict:
         """Liste les objets d'un type (noeud, conteneur, image, ip, vlan, application, cpu,
-        composant), avec leurs champs.
+        composant, dns), avec leurs champs.
 
         `filtre` : texte cherché dans tous les champs. `filtres` : conditions exactes, toutes
         requises — {"Arch": "arm64"}, {"RAM_Gb": ">=16"}, {"Category": "Disk",
@@ -189,7 +189,7 @@ def creer(data, redacteur):
 
     @serveur.tool(annotations=LECTURE)
     def stack(cle: str) -> dict:
-        """Une stack, par sa clé « hôte/nom » (ex. Docker-01/tinycmdb)."""
+        """Une stack, par sa clé « hôte/nom » (ex. docker-01/tinycmdb)."""
         _courant()
         s = snap()
         st = s.stacks_by_key.get(cle)

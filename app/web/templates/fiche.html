@@ -5,7 +5,7 @@
 
 {% set libelles = {'node': 'Nœud', 'container': 'Conteneur', 'image': 'Image',
                    'ipam': 'Adresse', 'application': 'Application', 'vlan': 'VLAN',
-                   'cpu': 'Processeur', 'composant': 'Composant'} %}
+                   'cpu': 'Processeur', 'composant': 'Composant', 'dns': 'DNS'} %}
 
 {# Résumé d'un modèle de processeur, sur la fiche d'une machine qui le porte : ce qu'on
    vient y chercher, sans avoir à ouvrir le référentiel. #}
@@ -88,6 +88,10 @@
           {% elif obj.kind == 'application' %}
           <p>La table Application n'est jamais écrite par le collecteur : une application
             est un regroupement décidé, pas un fait technique observable.</p>
+          {% elif obj.kind == 'dns' %}
+          <p>Relevé sur Pi-hole, où il se crée et se supprime. L'adresse, la machine et
+            l'application dont l'URL porte ce nom se déduisent ; le champ Application ne
+            sert qu'à un nom qui n'apparaît dans aucune URL.</p>
           {% elif obj.kind == 'cpu' %}
           <p>Un modèle de processeur, dans le référentiel : ses caractéristiques ne changent
             pas, elles se saisissent une fois et valent pour toutes les machines qui le
@@ -160,6 +164,7 @@
           {{ rel("Périphériques attribués", m.liens(obj.devices) if obj.devices) }}
           {{ rel("Invités", m.liens(obj.children) if obj.children) }}
           {{ rel("Adresses", m.liens(obj.ips) if obj.ips) }}
+          {{ rel("DNS", m.liens(obj.dns) if obj.dns) }}
           {{ rel("Socket-proxy Docker", m.lien_ref(obj.docker_ip) if obj.docker_ip and obj.multi('Roles')|map('lower')|select('equalto', 'docker')|list) }}
           {% set stacks = obj.containers|map(attribute='stack')|select|unique(attribute='key')|list %}
           {{ rel("Stacks hébergées", m.liens_stacks(stacks) if stacks) }}
@@ -196,6 +201,17 @@
         {% elif obj.kind == 'ipam' %}
           {{ rel("Nœud", m.chaine(obj.node) if obj.node) }}
           {{ rel("VLAN", m.lien_vlan(obj.vlan) if obj.vlan) }}
+          {{ rel("DNS", m.liens(obj.dns) if obj.dns) }}
+
+        {% elif obj.kind == 'dns' %}
+          {{ rel("Cible", m.liens(obj.cibles) if obj.cibles) }}
+          {{ rel("Alias", m.liens(obj.alias) if obj.alias) }}
+          {{ rel("Adresses", m.liens(obj.ips) if obj.ips) }}
+          {{ rel("Machines", m.liens(obj.nodes) if obj.nodes) }}
+          {{ rel("Applications", m.liens(obj.apps) if obj.apps) }}
+          {% for cle in obj.constats %}{% set q = snap.queue(cle) %}
+          <tr><th>À vérifier</th><td><a class="alerte-inline" href="/file/{{ cle }}">{{ q.label }}</a></td></tr>
+          {% endfor %}
 
         {% elif obj.kind == 'application' %}
           {{ rel("Où ça tourne", m.chaines(obj.hosts) if obj.hosts) }}
@@ -219,6 +235,7 @@
           {% else %}
           {{ rel("Stacks", m.liens_stacks(obj.stacks) if obj.stacks) }}
           {% endif %}
+          {{ rel("DNS", m.liens(obj.dns) if obj.dns) }}
           {{ rel("Conteneurs", m.liens_conteneurs(obj.containers) if obj.containers) }}
           {{ rel("Vulnérabilités cumulées", m.cve_cumul(obj) if obj.images) }}
         {% endif %}

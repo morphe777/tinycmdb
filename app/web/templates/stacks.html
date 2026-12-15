@@ -25,26 +25,7 @@
       {% endcall %}
     </h2>
 
-    <div class="tbl-scroll"><table class="tbl">
-      <thead><tr>
-        <th>Stack</th><th>Hôte</th><th class="num">Conteneurs</th><th class="num">Images</th>
-        <th class="num">CVE C/H</th><th class="num">MAJ</th><th>Applications</th><th>Chemin</th>
-      </tr></thead>
-      <tbody>
-      {% for s in snap.stacks %}
-      <tr>
-        <td>{{ m.stack_lien(s) }}</td>
-        <td>{% if s.host %}{{ m.chaine(s.host) }}{% else %}<span class="vide">—</span>{% endif %}</td>
-        <td class="num">{{ s.running }}{% if s.running != s.containers|length %}<span class="vide"> / {{ s.containers|length }}</span>{% endif %}</td>
-        <td class="num">{{ s.images|length }}</td>
-        <td class="num"><span class="cve"><b class="{{ 'cve-crit' if s.cve_critical else 'cve-zero' }}">{{ s.cve_critical }}</b><i>/</i><span class="{{ 'cve-high' if s.cve_high else 'cve-zero' }}">{{ s.cve_high }}</span></span></td>
-        <td class="num">{% if s.updates %}<span class="maj">{{ s.updates }}</span>{% else %}<span class="vide">0</span>{% endif %}</td>
-        <td>{{ m.liens(s.apps, vide='—') }}</td>
-        <td>{% if s.compose_path %}<code class="chemin">{{ s.compose_path }}</code>{% else %}<span class="vide">—</span>{% endif %}</td>
-      </tr>
-      {% endfor %}
-      </tbody>
-    </table></div>
+    {{ l.table_stacks(snap.stacks) }}
   </section>
 
   {% if hors_stack %}

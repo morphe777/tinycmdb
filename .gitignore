@@ -1,5 +1,4 @@
-# Secrets : PROXMOX_TOKEN (et, le temps de la reprise, BASEROW_TOKEN). `.env.example` documente les
-# clés attendues et se versionne, lui.
+# Secrets : PROXMOX_TOKEN. `.env.example` documente les clés attendues et se versionne, lui.
 .env
 
 # Base de vulnérabilités Trivy : ~1 Go, retéléchargeable, et située dans le répertoire du
@@ -20,3 +19,11 @@ __pycache__/
 *.pyc
 .venv/
 dev.sh
+
+# Notes de travail pour l'IA : propres à un poste, hors dépôt
+CLAUDE.md
+.suivi/
+docs/DECISIONS.md
+
+# Personal dev skill (link to ~/_Skills)
+.claude/skills/

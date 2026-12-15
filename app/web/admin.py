@@ -1,4 +1,4 @@
-"""Administration : tout ce qui se faisait dans Baserow et que la console ne couvrait pas.
+"""Administration : ce qui règle la console elle-même, et non l'inventaire.
 
 - **Listes** : créer, renommer, colorer, ordonner et supprimer les options des listes
   déroulantes — celles des tables comme celles des champs personnalisés ;

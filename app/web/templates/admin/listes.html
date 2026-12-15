@@ -13,7 +13,7 @@
   {% for c, teinte in couleurs %}
   <option value="{{ c }}" data-teinte="{{ teinte or '' }}" {{ 'selected' if courante == c }}>{{ c }}</option>
   {% endfor %}
-  {# Une couleur reprise de Baserow peut être une déclinaison (« light-blue ») : elle
+  {# Une couleur déjà en base peut être une déclinaison (« light-blue ») : elle
      reste proposée telle quelle, à côté des familles. #}
   {% if courante not in couleurs|map('first')|list %}
   <option value="{{ courante }}" data-teinte="{{ store_teinte(courante) or '' }}" selected>{{ courante }}</option>

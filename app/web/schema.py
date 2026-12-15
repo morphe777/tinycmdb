@@ -1,6 +1,6 @@
 """Qui possède quel champ.
 
-C'est la raison d'être de cette console. Baserow affiche les 19 champs d'un nœud comme
+C'est la raison d'être de cette console. Un simple tableau afficherait les 19 champs d'un nœud comme
 s'ils étaient tous à toi ; en réalité le collecteur en réécrit la majorité à chaque
 passage, et une saisie faite dans l'un d'eux disparaît sans avertissement ni trace.
 
@@ -15,8 +15,8 @@ Trois provenances, et non deux :
 
 Les lignes `Source = Manual` des tables Nœud, IPAM et Composant sont protégées
 intégralement (le collecteur ne les met pas à jour et ne les supprime jamais), à
-l'exception des champs ENRICHI ci-dessus. Container, Images, VLAN et Processeur n'ont pas
-de champ `Source` : les deux premières sont intégralement automatiques, les deux autres
+l'exception des champs ENRICHI ci-dessus. Container, Images, DNS, VLAN et Processeur n'ont
+pas de champ `Source` : les trois premières sont intégralement automatiques, les deux autres
 intégralement manuelles — le collecteur crée une ligne Processeur quand il rencontre un
 modèle inconnu, avec ce que la machine dit d'elle-même, et n'y revient plus jamais.
 
@@ -109,7 +109,15 @@ _COMPOSANT = {
     "VRAM_Gb": MANUEL, "Shared_memory": MANUEL, "GPU_cores": MANUEL, "Compute_API": MANUEL,
 }
 
+# Un enregistrement DNS est un fait de Pi-hole ; à quoi il sert, non.
+_DNS = {
+    "UID": AUTO, "Name": AUTO, "Type": AUTO, "Target": AUTO, "TTL": AUTO,
+    "Last_query": AUTO, "Observed_since": AUTO, "Last_check": AUTO, "Last_seen": AUTO,
+    "Application": MANUEL, "Notes": MANUEL,
+}
+
 _BY_TABLE = {
+    "dns": _DNS,
     "node": _NODE,
     "composant": _COMPOSANT,
     "cpu": {},           # référentiel manuel ; le collecteur n'y fait qu'amorcer une ligne

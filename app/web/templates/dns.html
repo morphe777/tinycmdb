@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "macros.html" as m with context %}
+{% import "listes.html" as l with context %}
+{% block titre %}DNS{% endblock %}
+
+{% block contenu %}
+<div class="page">
+  <h1>DNS locaux</h1>
+
+  {% if not snap.dns %}
+  <section class="bloc">
+    <p class="rien">Aucun enregistrement. Renseigner <code>PIHOLE_URL</code> et
+      <code>PIHOLE_PASSWORD</code> dans la configuration du collecteur (Pi-hole v6).</p>
+  </section>
+  {% else %}
+  <section class="bloc">
+    <h2>À vérifier
+      {% call m.aide("Audit des DNS") %}
+        <p><b>Absente de l'IPAM</b> : la machine a disparu, ou son adresse n'a jamais été
+          saisie. Le collecteur ne découvre que les adresses des invités Proxmox.</p>
+        <p><b>Sans rôle connu</b> : aucune application n'a ce nom dans son URL, aucune
+          machine ne le porte, aucun alias ne le vise.</p>
+        <p><b>Sans requête</b> : compté sur l'historique de Pi-hole. Un outil de supervision
+          qui interroge un nom suffit à le faire paraître utilisé.</p>
+      {% endcall %}
+    </h2>
+    <div class="files">
+      {% for q in audits %}
+      <a class="file file-{{ q.severity }} {{ 'file-vide' if q.count == 0 }}" href="/file/{{ q.key }}">
+        <span class="file-bande"></span>
+        <span class="file-texte"><b>{{ q.label }}</b><small>{{ q.hint }}</small></span>
+        <span class="file-nombre">{{ q.count }}</span>
+        <span class="file-unite">{{ q.unit }}</span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="bloc">
+    <h2>Enregistrements <span class="compte">{{ snap.dns|length }}</span></h2>
+    {{ l.table_dns(snap.dns) }}
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,4 +1,4 @@
-# Collecteur (et la reprise Baserow, app/cmdb/reprise_baserow.py)
+# Collecteur
 requests==2.34.2
 
 # Console web (service `web` de compose.yaml, voir app/web/). Le collecteur n'en a pas

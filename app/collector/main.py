@@ -22,6 +22,7 @@ from .stockage import Stockage
 from .sources import cup as cup_source
 from .sources import docker as docker_source
 from .sources import materiel
+from .sources import pihole as pihole_source
 from .sources import proxmox as proxmox_source
 from .sources import trivy as trivy_source
 
@@ -85,7 +86,7 @@ def run_node_pass(client, cfg):
             parent_name = n["parent_name"]
             if parent_name:
                 # insensible à la casse : un hyperviseur peut avoir été renommé à la main
-                # depuis la console ("pve1" -> "Pve1") sans que le nom réel côté Proxmox (le
+                # depuis la console ("pve-01" -> "PVE-01") sans que le nom réel côté Proxmox (le
                 # hostname Linux, non modifiable) ne suive.
                 parent_match = _ci_node_index(node_cache).get(parent_name.lower())
                 parent_row = parent_match[1] if parent_match else None
@@ -281,7 +282,7 @@ def _resolve_fqdn(ip, hint):
 
 
 # Les noms de champs IPAM sont ceux du modèle (cmdb/modele.py). Un champ inconnu y est refusé
-# avec une erreur, ligne par ligne — il ne disparaît plus en silence comme avec Baserow.
+# avec une erreur, ligne par ligne, plutôt que de disparaître en silence.
 def run_ipam_pass(client, cfg, node_cache, guest_ip_data):
     """Proxmox (IP/MAC) -> IPAM. Toujours après Node (règle 2 : `IPAM.Node` doit pouvoir
     résoudre vers une ligne Node déjà en cache). Ne s'exécute qu'aux passages Proxmox : pas
@@ -399,6 +400,101 @@ def _enrich_manual_ipam(client, cfg, networks):
             logger.debug("~ IPAM (manuel) enrichi : %s", address)
         except Exception:
             logger.exception("Enrichissement IPAM manuel '%s' en échec", address)
+
+
+def run_dns_pass(client, cfg, mesurer_usage):
+    """Pi-hole -> DNS. Indépendante des autres passes : les liens vers l'IPAM et les
+    machines se calculent à la lecture.
+
+    Renvoie vrai si l'usage a été mesuré sur tous les Pi-hole : sinon l'appelant réessaie
+    au passage suivant plutôt que d'attendre un jour.
+
+    Un Pi-hole qui ne répond pas suspend les suppressions : ses enregistrements portent des
+    saisies (applications, notes), et ne pas voir n'est pas constater une absence.
+    """
+    if not cfg.PIHOLES:
+        return False
+    trouves, usages, complet, mesure = {}, [], True, mesurer_usage
+    for url, mot_de_passe in cfg.PIHOLES:
+        try:
+            with pihole_source.Client(url, mot_de_passe, cfg.PIHOLE_VERIFY_TLS) as pihole:
+                siens = pihole_source.collect(pihole)
+                trouves.update({e["uid"]: e for e in siens})
+                logger.info("Pi-hole %s : %d enregistrements locaux", url, len(siens))
+        except Exception:
+            logger.exception("Pi-hole %s en échec, on continue sans lui", url)
+            complet = mesure = False
+
+    if mesure:
+        noms = sorted({e["name"] for e in trouves.values()})
+        for url, mot_de_passe in cfg.PIHOLES:
+            try:
+                with pihole_source.Client(url, mot_de_passe, cfg.PIHOLE_VERIFY_TLS) as pihole:
+                    usages.append({nom: pihole_source.derniere_requete(pihole, nom) for nom in noms})
+            except Exception:
+                # Une mesure partielle ferait passer pour inutilisé un nom demandé à l'autre
+                # Pi-hole : tout ou rien.
+                logger.exception("Usage DNS : Pi-hole %s en échec, mesure reportée", url)
+                mesure = False
+
+    cache = client.build_cache("dns", "UID")
+    premier_import = not cache
+    maintenant = datetime.now(timezone.utc)
+    seen = set()
+
+    def ecrire(e, extra=None):
+        existante = cache.get(e["uid"])
+        fields = {**(extra or {}), "Name": e["name"], "Type": e["type"], "Target": e["target"], "TTL": e["ttl"]}
+        if mesure:
+            fields.update(_usage_dns(existante, [u[e["name"]] for u in usages], maintenant,
+                                     nouveau=existante is None and not premier_import))
+        try:
+            client.upsert(cache, "dns", "UID", e["uid"], fields, last_seen_field="Last_seen")
+            seen.add(e["uid"])
+        except Exception:
+            logger.exception("Écriture DNS '%s' en échec, enregistrement suivant", e["uid"])
+
+    nouveaux = [e for uid, e in trouves.items() if uid not in cache]
+    for uid, e in trouves.items():
+        if uid in cache:
+            ecrire(e)
+    for e in nouveaux:
+        # Un nom qui change d'adresse change de clé. Sa ligne est reprise, avec ses
+        # applications et ses notes — s'il n'y a qu'une candidate, sinon rien ne dit
+        # laquelle est devenue celle-ci.
+        anciennes = [uid for uid, row in cache.items()
+                     if uid not in trouves and row.get("Name") == e["name"]]
+        rivaux = [n for n in nouveaux if n["name"] == e["name"]]
+        if complet and len(anciennes) == 1 and len(rivaux) == 1:
+            cache[e["uid"]] = cache.pop(anciennes[0])
+            logger.info("~ dns : %s -> %s", anciennes[0], e["uid"])
+            ecrire(e, {"UID": e["uid"]})
+        else:
+            ecrire(e)
+
+    if complet:
+        client.delete_missing(cache, "dns", seen, cfg.RETIRE_GRACE_HOURS, last_seen_field="Last_seen")
+    return mesure
+
+
+def _usage_dns(existante, mesures, maintenant, nouveau):
+    """Dernière requête connue, et la période sur laquelle on l'a cherchée.
+
+    La dernière requête ne recule jamais : Pi-hole purge son historique, la CMDB non.
+    """
+    existante = existante or {}
+    vues = [vue.isoformat() for vue, _ in mesures if vue]
+    if existante.get("Last_query"):
+        vues.append(existante["Last_query"])
+    fields = {"Last_check": maintenant.isoformat()}
+    if vues:
+        fields["Last_query"] = max(vues, key=datetime.fromisoformat)
+    if not existante.get("Observed_since"):
+        # Un enregistrement apparu entre deux passages n'est observé que depuis maintenant :
+        # l'historique qui précède ne pouvait pas le contenir.
+        depuis = maintenant if nouveau else max(debut for _, debut in mesures)
+        fields["Observed_since"] = depuis.isoformat()
+    return fields
 
 
 def _ci_node_index(node_cache):
@@ -722,7 +818,7 @@ def main():
     _setup_logging(cfg.LOG_LEVEL)
     logger.info("TinyCMDB %s", version.libelle(court=False))
 
-    if not getattr(cfg, "PROXMOX_VERIFY_TLS", True):
+    if not cfg.PROXMOX_VERIFY_TLS or not cfg.PIHOLE_VERIFY_TLS:
         # Sans ça, urllib3 écrit un avertissement PAR REQUÊTE : quelques centaines de
         # lignes par passe, qui noient les seuls messages qui comptent. Le journal
         # devient illisible, donc inutile, donc jamais lu le jour où il dit quelque
@@ -736,6 +832,7 @@ def main():
     logger.info("Base : %s", cfg.DB_PATH)
 
     last_node_pass = 0.0
+    last_dns_usage = 0.0
     last_cup_pass = 0.0
     last_trivy_pass = 0.0
     passes = {}
@@ -794,6 +891,13 @@ def main():
             etat(en_cours="adresses IP", note="adresses IP…")
             run_ipam_pass(client, cfg, node_cache, guest_ip_data)
             passes["ipam"] = time.time()
+            if cfg.PIHOLES:
+                logger.info("--- passe DNS ---")
+                etat(en_cours="enregistrements DNS", note="enregistrements DNS…")
+                if run_dns_pass(client, cfg, mesurer_usage=last_dns_usage == 0.0 or (
+                        cycle_start - last_dns_usage) >= cfg.INTERVAL_DNS_USAGE):
+                    last_dns_usage = cycle_start
+                passes["dns"] = time.time()
             last_node_pass = cycle_start
         else:
             node_cache = client.build_cache(cfg.TABLE_NODE, "Name")

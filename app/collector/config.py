@@ -115,10 +115,28 @@ def load():
     if cfg.TRIVY_ENABLED and not docker_possible:
         raise ConfigError("TRIVY_ENABLED est actif mais aucune source Docker n'est active : il n'y a aucune image à examiner")
 
+    # Pi-hole : les enregistrements DNS locaux. Plusieurs adresses possibles, séparées par
+    # des virgules ; un seul mot de passe pour toutes, ou un par adresse dans le même ordre.
+    urls = [u.strip().rstrip("/").removesuffix("/admin")
+            for u in os.environ.get("PIHOLE_URL", "").split(",") if u.strip()]
+    secret = os.environ.get("PIHOLE_PASSWORD", "").strip()
+    # Une seule adresse : le mot de passe se prend entier, virgules comprises.
+    secrets = [secret] if len(urls) == 1 else [s.strip() for s in secret.split(",")]
+    if len(secrets) == 1:
+        secrets = secrets * len(urls)
+    if urls and len(secrets) != len(urls):
+        raise ConfigError("PIHOLE_PASSWORD : un seul mot de passe, ou autant que d'adresses "
+                          "dans PIHOLE_URL")
+    cfg.PIHOLES = list(zip(urls, secrets))
+    cfg.PIHOLE_VERIFY_TLS = _get_bool("PIHOLE_VERIFY_TLS", False)
+
     cfg.INTERVAL_CONTAINERS = _get_int("INTERVAL_CONTAINERS", 900)
     cfg.INTERVAL_NODES = _get_int("INTERVAL_NODES", 3600)
     cfg.INTERVAL_CUP = _get_int("INTERVAL_CUP", 21600)
     cfg.INTERVAL_TRIVY = _get_int("INTERVAL_TRIVY", 86400)
+    # Dates de dernière requête : un appel par nom, dans l'historique de Pi-hole. Le seuil
+    # d'usage se compte en semaines, une mesure par jour suffit.
+    cfg.INTERVAL_DNS_USAGE = _get_int("INTERVAL_DNS_USAGE", 86400)
     cfg.RETIRE_GRACE_HOURS = _get_int("RETIRE_GRACE_HOURS", 72)
 
     cfg.RUN_ONCE = _get_bool("RUN_ONCE", False)

@@ -112,6 +112,10 @@ CHAMPS = {
     "image": [
         ("Notes", "long"),
     ],
+    "dns": [
+        ("Application", "lien:application"),
+        ("Notes", "long"),
+    ],
     "ipam": [
         ("Address", "ip"),
         ("MAC", "texte"),
@@ -878,8 +882,7 @@ class Redacteur:
         """Passe une ligne Node ou IPAM de Auto à Manual, ou l'inverse.
 
         Manual protège la ligne du collecteur (il ne la met plus à jour et ne la supprime
-        plus) ; Auto la lui rend. C'est le geste qu'on faisait dans Baserow en changeant
-        la colonne Source.
+        plus) ; Auto la lui rend. Cela revient à changer la colonne Source.
         """
         if obj.kind not in ("node", "ipam", "composant"):
             raise EcritureRefusee("Seuls les nœuds, les adresses et les composants portent "
