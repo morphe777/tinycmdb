@@ -1,4 +1,4 @@
-"""Le modèle de données : neuf tables, et la forme de chacun de leurs champs.
+"""Le modèle de données : dix tables, et la forme de chacun de leurs champs.
 
 Les noms de champ sont ceux que la CMDB emploie partout — gabarits, collecteur, règles de
 provenance (`web/schema.py`), CSV, API et MCP. Ils sont gardés
@@ -19,10 +19,12 @@ Types de champ :
   lien simple d'un lien multiple ;
 - `liens` : plusieurs lignes, par une table de liaison ;
 - `inverse` : l'autre extrémité d'un `lien` ou de `liens`, calculée à la lecture et jamais
-  écrite. Elle n'existe que pour lire un lien depuis ses deux bouts.
+  écrite. Elle n'existe que pour lire un lien depuis ses deux bouts ;
+- `calcule` : un texte déduit d'autres lignes à la lecture (`web/store.py`), sans colonne et
+  jamais écrit.
 
 Les champs personnalisés, créés depuis l'administration, prennent les mêmes types sauf
-`lien`, `liens` et `inverse`.
+`lien`, `liens`, `inverse` et `calcule`.
 """
 
 from collections import namedtuple
@@ -94,6 +96,7 @@ TABLES = {
               ("node_application", "node_id", "application_id")),
         Champ("Container", "inverse", None, "container", ("container", "Host")),
         Champ("IPAM", "inverse", None, "ipam", ("ipam", "Node")),
+        Champ("Interfaces", "inverse", None, "interface", ("interface", "Node")),
         Champ("Components", "inverse", None, "composant", ("composant", "Host")),
         Champ("Devices", "inverse", None, "composant", ("composant", "Assigned_to")),
     ]),
@@ -137,11 +140,13 @@ TABLES = {
         Champ("VLAN", "lien", "vlan_id", "vlan"),
         Champ("Type", "select", "type"),
         Champ("Node", "lien", "node_id", "node"),
-        Champ("FQDN", "texte", "fqdn"),
-        Champ("Hostname", "texte", "hostname"),
+        # Les noms que le DNS donne à cette adresse (migration 008).
+        Champ("FQDN", "calcule"),
+        Champ("Hostname", "calcule"),
         Champ("MAC", "texte", "mac"),
         Champ("Vendor", "texte", "vendor"),
         Champ("Status", "select", "status"),
+        Champ("Usage", "texte", "usage"),
         Champ("Source", "select", "source"),
         Champ("Last_seen", "horodatage", "last_seen"),
         Champ("Notes", "long", "notes"),
@@ -169,6 +174,7 @@ TABLES = {
         Champ("Notes", "long", "notes"),
         Champ("Containers", "inverse", None, "container", ("container", "Application - Stack")),
         Champ("VM", "inverse", None, "node", ("node", "Application")),
+        Champ("DNS", "inverse", None, "dns", ("dns", "Application")),
     ]),
     # Référentiel des modèles de processeur. Un modèle a des caractéristiques fixes : elles
     # se saisissent une fois, à la main ou par un agent, et valent pour toutes les machines
@@ -244,10 +250,25 @@ TABLES = {
               ("dns_application", "dns_id", "application_id")),
         Champ("Notes", "long", "notes"),
     ]),
+    # Cartes réseau relevées sur Proxmox (migration 008). Leurs adresses IPAM et leur VLAN se
+    # déduisent de `Addresses` et de `Tag` à la lecture (web/store.py).
+    "interface": _t("interface", "interface", "Interfaces", "interface", "UID", [
+        Champ("UID", "texte", "uid"),
+        Champ("Name", "texte", "name"),
+        Champ("Node", "lien", "node_id", "node"),
+        Champ("Device", "texte", "device"),
+        Champ("MAC", "texte", "mac"),
+        Champ("Bridge", "texte", "bridge"),
+        Champ("Tag", "texte", "tag"),
+        Champ("Addresses", "texte", "addresses"),
+        Champ("Usage", "texte", "usage"),
+        Champ("Last_seen", "horodatage", "last_seen"),
+    ]),
 }
 
 # Ordre d'écriture et de lecture : une table avant celles qui la référencent.
-ORDRE = ("vlan", "application", "cpu", "node", "image", "container", "ipam", "composant", "dns")
+ORDRE = ("vlan", "application", "cpu", "node", "image", "container", "ipam", "composant", "dns",
+         "interface")
 
 
 def table(kind):
@@ -279,8 +300,8 @@ OPTIONS_PROTEGEES = {
     ("container", "Status"): {"Running", "Exited", "Restarting", "Paused"},
     ("container", "Restart_policy"): {"Always", "Unless-Stopped", "On-Failure", "No"},
     ("container", "Type"): {"Docker_Compose", "Container"},
-    ("ipam", "Status"): {"Used", "Reserved", "To check"},
-    ("ipam", "Type"): {"Static", "DHCP-reservation"},
+    ("ipam", "Status"): {"Used", "Free", "Reserved", "To check"},
+    ("ipam", "Type"): {"Static", "DHCP-reservation", "DHCP-pool", "VIP", "Gateway", "Broadcast"},
     ("node", "Arch"): {"amd64", "arm64", "arm/v7", "386", "riscv64"},
     ("node", "CPU_level"): {"x86-64-v1", "x86-64-v2", "x86-64-v3", "x86-64-v4"},
     ("cpu", "Vendor"): {"Intel", "AMD"},

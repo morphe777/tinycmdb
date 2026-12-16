@@ -212,8 +212,12 @@ FICHE_FIELDS = {
     "ipam": [
         ("Address", "mono"), ("Hostname", "text"), ("FQDN", "text"),
         ("MAC", "mono"), ("Vendor", "text"), ("Type", "select"),
-        ("Status", "select"), ("Source", "select"),
+        ("Status", "select"), ("Usage", "text"), ("Source", "select"),
         ("Last_seen", "datetime"), ("Notes", "long"),
+    ],
+    "interface": [
+        ("Usage", "text"), ("Device", "mono"), ("MAC", "mono"), ("Bridge", "mono"),
+        ("Tag", "mono"), ("Addresses", "mono"), ("UID", "mono"), ("Last_seen", "datetime"),
     ],
     "application": [
         ("Status", "select"), ("Criticality", "select"), ("Capability", "multi"),
@@ -300,12 +304,14 @@ def _detail(request, kind, obj_id, edition=False, erreur=None, enregistres=0,
     if saisie is not None:
         for descr in champs:
             descr["valeur"] = saisie.get(descr["champ"], descr["valeur"])
-    # Le rattachement aux stacks n'est pas un champ de la ligne Application : il est porté
-    # par les conteneurs. Il rejoint pourtant les autres dans le même formulaire — sans
+    # Le rattachement aux stacks et aux noms DNS n'est pas un champ de la ligne Application :
+    # il est porté par les conteneurs et les enregistrements. Il rejoint pourtant les autres dans le même formulaire — sans
     # quoi la fiche aurait deux modes d'édition et deux boutons d'enregistrement, dont un
     # visible en lecture. Ce qui le distingue est une affaire d'écriture, pas d'écran.
     if kind == "application" and ecriture.rattachement_ouvert():
         champs = champs + [ecriture.champ_stacks(snap, obj)]
+    if kind == "application":
+        champs = champs + [ecriture.champ_dns(snap, obj)]
     return render(request, "fiche.html", snap, obj=obj, rows=rows,
                   origine_commune=origine_uniforme(rows),
                   champs=champs, edition=bool(edition and champs),
@@ -584,6 +590,12 @@ def composant_detail(request: Request, obj_id: int, edition: int = Query(0),
                    cree=cree)
 
 
+@app.get("/interface/{obj_id}")
+def interface_detail(request: Request, obj_id: int, edition: int = Query(0),
+                     enregistres: int = Query(-1)):
+    return _detail(request, "interface", obj_id, edition=edition, enregistres=enregistres)
+
+
 @app.get("/dns")
 def dns(request: Request):
     """Les enregistrements DNS locaux, et les files d'audit qui les concernent."""
@@ -670,21 +682,26 @@ async def modifier(request: Request, prefixe: str, obj_id: int):
         return _detail(request, kind, obj_id, edition=True, erreur=message,
                        saisie=saisie, code=code)
 
-    # Le rattachement aux stacks voyage dans le même formulaire mais ne s'écrit pas sur
-    # la même ligne : il est porté par les conteneurs. Il part donc d'abord, et il est
-    # déclaré à `appliquer` pour que celle-ci ne le prenne pas pour un champ intrus.
-    hors_ligne = ("stack",) if kind == "application" else ()
-    rattaches = 0
+    # Ces rattachements voyagent dans le même formulaire mais ne s'écrivent pas sur la même
+    # ligne : ils sont portés par les conteneurs et les enregistrements DNS. Ils partent donc
+    # d'abord, et sont déclarés à `appliquer` pour qu'elle ne les prenne pas pour des intrus.
+    hors_ligne = ecriture.HORS_LIGNE.get(kind, ())
+    soumis = set(donnees.getlist("soumis"))
+    rattaches = ailleurs = 0
     try:
-        if hors_ligne and "stack" in set(donnees.getlist("soumis")):
+        if "stack" in hors_ligne and "stack" in soumis:
             rattaches = redacteur.rattacher_application(snap, obj, donnees)
+        if "dns" in hors_ligne and "dns" in soumis:
+            ailleurs = redacteur.rattacher_dns(snap, obj, donnees)
+        if kind == "node":
+            ailleurs = redacteur.definir_usages(snap, obj, donnees)
         changements = redacteur.appliquer(snap, obj, donnees, hors_ligne=hors_ligne)
     except ecriture.EcritureRefusee as exc:
         return reafficher(str(exc), 400)
     except ecriture.EcritureImpossible as exc:
         return reafficher(f"La base a refusé l'enregistrement : {exc}", 503)
 
-    if changements or rattaches:
+    if changements or rattaches or ailleurs:
         # L'instantané en mémoire est antérieur à l'écriture : sans ce rechargement, la
         # fiche réaffichée montrerait l'ancienne valeur pendant une minute, et donnerait
         # à croire que l'enregistrement a échoué.
@@ -692,7 +709,7 @@ async def modifier(request: Request, prefixe: str, obj_id: int):
 
     # Redirection après POST : sans elle, un rafraîchissement du navigateur renvoie le
     # formulaire une seconde fois.
-    suffixe = f"?enregistres={len(changements)}"
+    suffixe = f"?enregistres={len(changements) + ailleurs}"
     if hors_ligne:
         suffixe += f"&rattaches={rattaches}"
     return RedirectResponse(f"/{prefixe}/{obj_id}{suffixe}", status_code=303)
@@ -843,7 +860,8 @@ async def supprimer(request: Request, prefixe: str, obj_id: int):
     retour = {"node": "/infra", "container": "/stacks", "image": "/securite",
               "ipam": f"/vlan/{obj.vlan.id}" if kind == "ipam" and obj.vlan else "/ipam",
               "vlan": "/ipam", "application": "/applications",
-              "cpu": "/materiel", "composant": "/materiel", "dns": "/dns"}[kind]
+              "cpu": "/materiel", "composant": "/materiel", "dns": "/dns",
+              "interface": obj.node.url if kind == "interface" and obj.node else "/infra"}[kind]
     return RedirectResponse(retour, status_code=303)
 
 

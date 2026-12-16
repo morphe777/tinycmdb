@@ -5,7 +5,8 @@
 
 {% set libelles = {'node': 'Nœud', 'container': 'Conteneur', 'image': 'Image',
                    'ipam': 'Adresse', 'application': 'Application', 'vlan': 'VLAN',
-                   'cpu': 'Processeur', 'composant': 'Composant', 'dns': 'DNS'} %}
+                   'cpu': 'Processeur', 'composant': 'Composant', 'dns': 'DNS',
+                   'interface': 'Interface'} %}
 
 {# Résumé d'un modèle de processeur, sur la fiche d'une machine qui le porte : ce qu'on
    vient y chercher, sans avoir à ouvrir le référentiel. #}
@@ -42,6 +43,7 @@
 {% set champ_nom = par_nom.get('Name') if 'Name' not in noms_lignes %}
 {# Le rattachement aux stacks s'affiche dans le cadre Liens, c'est donc la qu'il s'edite. #}
 {% set champ_stack = par_nom.get('stack') %}
+{% set champ_dns = par_nom.get('dns') if obj.kind == 'application' %}
 
 {% block contenu %}
 <div class="page">
@@ -73,8 +75,8 @@
             ni trace.</p>
           <p><b>enrichi</b> — recalculé par le collecteur même sur une ligne saisie à la
             main. Cela ne concerne aujourd'hui que les adresses IP : l'adresse, l'adresse
-            MAC et le nœud sont saisis, le VLAN, le constructeur, le nom DNS et le FQDN en
-            sont déduits.</p>
+            MAC et le nœud sont saisis, le VLAN et le constructeur en sont déduits ; le nom
+            d'hôte et le FQDN viennent des enregistrements DNS.</p>
           <p><b>manuel</b> — le collecteur n'y touche dans aucun cas. Ces champs ne
             dépendent que de la saisie, et ce sont les seuls que cette console permet de
             modifier : ouvrir les autres à l'édition reviendrait à proposer une saisie
@@ -89,9 +91,11 @@
           <p>La table Application n'est jamais écrite par le collecteur : une application
             est un regroupement décidé, pas un fait technique observable.</p>
           {% elif obj.kind == 'dns' %}
-          <p>Relevé sur Pi-hole, où il se crée et se supprime. L'adresse, la machine et
-            l'application dont l'URL porte ce nom se déduisent ; le champ Application ne
-            sert qu'à un nom qui n'apparaît dans aucune URL.</p>
+          <p>Relevé sur Pi-hole, où il se crée et se supprime. L'adresse et la machine s'en
+            déduisent ; les applications se choisissent, ici ou depuis leur fiche.</p>
+          {% elif obj.kind == 'interface' %}
+          <p>Relevée dans la configuration Proxmox de la machine et, quand elle répond, dans
+            son système. Seul l'usage se saisit.</p>
           {% elif obj.kind == 'cpu' %}
           <p>Un modèle de processeur, dans le référentiel : ses caractéristiques ne changent
             pas, elles se saisissent une fois et valent pour toutes les machines qui le
@@ -131,7 +135,7 @@
            lien qui a sa place dans le cadre Liens, par exemple. En modification, ils
            rejoignent les autres : un champ qu'on peut saisir doit être à portée. #}
         {% if edition %}
-        {% for c in champs if c.champ not in noms_lignes and c.champ not in ('Name', 'stack') %}
+        {% for c in champs if c.champ not in noms_lignes and c.champ not in ('Name', 'stack') and c is not sameas champ_dns %}
         <tr class="ligne-champ origine-ligne-manuel"{% if c.portee %} data-portee="{{ c.portee }}"{% endif %}{% if c.si_role %} data-si-role="{{ c.si_role }}"{% endif %}>
           <th>{{ c.libelle }}</th>
           <td>{{ m.champ_cellule(c) }}</td>
@@ -201,7 +205,13 @@
         {% elif obj.kind == 'ipam' %}
           {{ rel("Nœud", m.chaine(obj.node) if obj.node) }}
           {{ rel("VLAN", m.lien_vlan(obj.vlan) if obj.vlan) }}
+          {{ rel("Interface", m.liens(obj.interfaces) if obj.interfaces) }}
           {{ rel("DNS", m.liens(obj.dns) if obj.dns) }}
+
+        {% elif obj.kind == 'interface' %}
+          {{ rel("Machine", m.chaine(obj.node) if obj.node) }}
+          {{ rel("Adresses", m.liens(obj.ips) if obj.ips) }}
+          {% for v in obj.vlans %}{{ rel("VLAN", m.lien_vlan(v.vlan) if v.vlan else v.nom) }}{% endfor %}
 
         {% elif obj.kind == 'dns' %}
           {{ rel("Cible", m.liens(obj.cibles) if obj.cibles) }}
@@ -235,13 +245,29 @@
           {% else %}
           {{ rel("Stacks", m.liens_stacks(obj.stacks) if obj.stacks) }}
           {% endif %}
+          {% if edition and champ_dns %}
+          <tr class="ligne-champ"><th>Noms DNS</th><td>{{ m.champ_cellule(champ_dns) }}</td></tr>
+          {% else %}
           {{ rel("DNS", m.liens(obj.dns) if obj.dns) }}
+          {% endif %}
           {{ rel("Conteneurs", m.liens_conteneurs(obj.containers) if obj.containers) }}
           {{ rel("Vulnérabilités cumulées", m.cve_cumul(obj) if obj.images) }}
         {% endif %}
       </table>
     </section>
   </div>
+
+  {% if obj.kind == 'node' and obj.pattes %}
+  <section class="bloc" id="interfaces">
+    <h2>Interfaces réseau <span class="compte">{{ obj.pattes|length }}</span>
+      {% if obj.multi_vlan %}{{ m.badge('multi-VLAN', 'warn' if obj.pattes_sans_usage else 'neutre') }}{% endif %}
+    </h2>
+    {{ l.table_pattes(obj, edition) }}
+    {% if edition %}
+    <div class="barre-form"><button type="submit" class="bouton bouton-primaire">Enregistrer</button></div>
+    {% endif %}
+  </section>
+  {% endif %}
 
   {% if edition %}</form>{% endif %}
 

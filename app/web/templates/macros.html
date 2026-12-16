@@ -58,6 +58,8 @@
 <span class="nat" title="processeur"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 2v2M10 2v2M6 12v2M10 12v2M2 6h2M2 10h2M12 6h2M12 10h2"/></svg></span>
 {%- elif obj.kind == 'composant' -%}
 <span class="nat" title="composant"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="12" height="7" rx="1"/><path d="M4.5 11v2M7 11v2M9.5 11v2M5 6.5h3"/></svg></span>
+{%- elif obj.kind == 'interface' -%}
+<span class="nat" title="interface réseau"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="8" rx="1"/><path d="M6 11v2.5h4V11M6 5.5v2M8 5.5v2M10 5.5v2"/></svg></span>
 {%- elif obj.kind == 'dns' -%}
 <span class="nat" title="nom DNS"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c3 3 3 8 0 11M8 2.5c-3 3-3 8 0 11"/></svg></span>
 {%- elif t -%}
@@ -374,7 +376,7 @@
 #}
 {% macro combo(c, nom, cid) -%}
 {%- set unite = {'lien:application': 'applications', 'lien:stack': 'stacks',
-                 'lien:node': 'nœuds'}.get(c.widget, 'options') -%}
+                 'lien:node': 'nœuds', 'lien:dns': 'noms DNS'}.get(c.widget, 'options') -%}
 <div class="combo" data-combo>
   <button type="button" class="combo-declencheur" id="{{ cid }}" aria-expanded="false" hidden>
     <span class="combo-resume"
@@ -443,7 +445,7 @@
 {% macro compte_rendu(n, cree=0) -%}
 {%- if cree and obj is defined and obj.kind == 'ipam' %}
 <p class="bandeau bandeau-ok">Ligne créée. Les champs déduits de la saisie — VLAN,
-  constructeur, nom DNS — seront complétés au prochain passage du collecteur.</p>
+  constructeur — seront complétés au prochain passage du collecteur.</p>
 {%- elif cree %}
 <p class="bandeau bandeau-ok">Ligne créée.</p>
 {%- elif n > 0 %}

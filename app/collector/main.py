@@ -5,7 +5,6 @@ de la base, dans une boucle du programme (pas de cron dans le conteneur, pas de
 
 import ipaddress
 import logging
-import socket
 import time
 from collections import deque
 from datetime import datetime, timezone
@@ -13,6 +12,7 @@ from datetime import datetime, timezone
 import signaux
 import urllib3
 import version
+from cmdb import domaine as reglage_domaine
 from cmdb import pihole as reglages_pihole
 from cmdb import sauvegarde
 from cmdb.depot import Depot
@@ -54,13 +54,13 @@ def run_node_pass(client, cfg):
     """Proxmox -> Node. Toujours appelée : même sans Proxmox, on a besoin du cache
     Node à jour pour résoudre les hôtes de la passe Docker.
 
-    Renvoie (node_cache, guest_ip_data) : le second sert à la passe IPAM juste après
-    (IP/MAC ne sont pas des champs Node, il n'y a nulle part où les garder sinon).
+    Renvoie (node_cache, reseaux) : le second, {nom: {"adresses", "interfaces"}}, sert aux
+    passes Interface et IPAM juste après (ce ne sont pas des champs Node).
     """
     node_cache = client.build_cache(cfg.TABLE_NODE, "Name")
-    guest_ip_data = {}
+    reseaux = {}
     if not cfg.PROXMOX_URL:
-        return node_cache, guest_ip_data
+        return node_cache, reseaux
 
     try:
         nodes = proxmox_source.collect(cfg)
@@ -115,13 +115,7 @@ def run_node_pass(client, cfg):
             )
             seen.add(canonical_name)
 
-            if n.get("ip"):
-                guest_ip_data[canonical_name] = {
-                    "ip": n["ip"],
-                    "mac": n.get("mac"),
-                    "fqdn_hint": n.get("fqdn_hint"),
-                    "ip_type": n.get("ip_type"),
-                }
+            reseaux[canonical_name] = {"adresses": n["adresses"], "interfaces": n["interfaces"]}
         except Exception:
             # une ligne en échec (ex. valeur refusée par la base) ne doit pas bloquer les autres
             logger.exception("Écriture Node '%s' en échec, passage au suivant", n["name"])
@@ -131,7 +125,7 @@ def run_node_pass(client, cfg):
         last_seen_field="Last_seen", manual_gate_field="Source",
     )
     run_component_pass(client, cfg, node_cache, hypervisors)
-    return node_cache, guest_ip_data
+    return node_cache, reseaux
 
 
 def _ensure_cpu(client, cpu_cache, seed):
@@ -271,28 +265,54 @@ def _match_vlan(ip, networks):
     return None
 
 
-def _resolve_fqdn(ip, hint):
-    """`hint` vient du repli DNS (nom -> IP) déjà fait côté Proxmox : pas besoin de reposer
-    la question. Sinon, tentative de résolution inverse (PTR) sur l'IP. Toujours renvoyé en
-    minuscules par convention (peu importe la casse du nom Proxmox ou du PTR)."""
-    if hint:
-        return hint.lower()
-    try:
-        return socket.gethostbyaddr(ip)[0].lower()
-    except OSError:
-        return None
-
-
 # Les noms de champs IPAM sont ceux du modèle (cmdb/modele.py). Un champ inconnu y est refusé
 # avec une erreur, ligne par ligne, plutôt que de disparaître en silence.
-def run_ipam_pass(client, cfg, node_cache, guest_ip_data):
+def run_interface_pass(client, cfg, node_cache, reseaux):
+    """Proxmox -> Interface : les cartes réseau de chaque machine. Après Node (le lien doit se
+    résoudre), avant l'IPAM pour la lisibilité du journal seulement.
+
+    Une machine dont Proxmox n'a pas donné la configuration garde ses interfaces : leur usage
+    est une saisie, et ne pas voir n'est pas constater une absence."""
+    if not cfg.TABLE_INTERFACE:
+        return
+    cache = client.build_cache(cfg.TABLE_INTERFACE, "UID")
+    seen = set()
+    for name, donnees in reseaux.items():
+        node_row = node_cache.get(name)
+        if not node_row:
+            continue
+        if donnees["interfaces"] is None:
+            seen |= {uid for uid, row in cache.items()
+                     if any(lien["id"] == node_row["id"] for lien in row.get("Node") or [])}
+            continue
+        for i in donnees["interfaces"]:
+            # Une valeur retirée de la configuration (pont, VLAN) s'efface ; des adresses
+            # inconnues (machine éteinte, agent absent) ne touchent pas aux dernières vues.
+            fields = {**i["fields"], "Node": [node_row["id"]]}
+            if i["adresses"] is not None:
+                fields["Addresses"] = ", ".join(i["adresses"])
+            elif fields["Device"] is None:
+                del fields["Device"]
+            try:
+                client.upsert(cache, cfg.TABLE_INTERFACE, "UID", i["uid"], fields,
+                              last_seen_field="Last_seen")
+                seen.add(i["uid"])
+            except Exception:
+                logger.exception("Écriture interface '%s' (%s) en échec, suivante", i["uid"], name)
+    client.delete_missing(cache, cfg.TABLE_INTERFACE, seen, cfg.RETIRE_GRACE_HOURS,
+                          last_seen_field="Last_seen")
+
+
+def run_ipam_pass(client, cfg, node_cache, reseaux):
     """Proxmox (IP/MAC) -> IPAM. Toujours après Node (règle 2 : `IPAM.Node` doit pouvoir
     résoudre vers une ligne Node déjà en cache). Ne s'exécute qu'aux passages Proxmox : pas
     de sens à la reconstruire à chaque passe conteneurs, l'IP ne vient que de là.
 
-    Tourne même si `guest_ip_data` est vide (ex. panne Proxmox) : la suppression de ce qui
+    Tourne même si `reseaux` est vide (ex. panne Proxmox) : la suppression de ce qui
     n'est plus vu doit quand même s'évaluer, sinon une panne prolongée ne serait jamais
-    traitée comme une disparition (voir run_node_pass)."""
+    traitée comme une disparition (voir run_node_pass).
+
+    Les noms d'une adresse ne s'écrivent pas ici : ils se déduisent des enregistrements DNS."""
     if not cfg.TABLE_IPAM:
         return
 
@@ -300,18 +320,25 @@ def run_ipam_pass(client, cfg, node_cache, guest_ip_data):
     ipam_cache = client.build_cache(cfg.TABLE_IPAM, "Address")
     seen_addresses = set()
 
-    for name, data in guest_ip_data.items():
+    for name, data in ((n, a) for n, d in reseaux.items() for a in d["adresses"]):
         ip = data["ip"]
+        if ip in seen_addresses:
+            # Une adresse flottante (VIP) visible sur deux machines : la première la garde,
+            # sans quoi son nœud changerait deux fois par passage.
+            logger.info("IPAM %s : aussi portée par %s, rattachement inchangé", ip, name)
+            continue
         node_row = node_cache.get(name)
         vlan_id = _match_vlan(ip, networks)
         if vlan_id is None:
+            if not data["declaree"]:
+                continue  # tunnel ou réseau interne à la machine : pas une adresse du réseau
             logger.warning(
                 "IPAM %s (%s) : aucun VLAN correspondant parmi les %d subnets connus, ligne créée sans vlan",
                 ip, name, len(networks),
             )
 
-        if data.get("ip_type"):
-            # confirmation directe par Proxmox (agent/LXC/net0) : le signal le plus fort possible
+        if data["observee"] or data["ip_type"]:
+            # confirmation directe par Proxmox (agent/LXC/config) : le signal le plus fort possible
             status = "Used"
         elif netcheck.is_alive(ip):
             # pas de confirmation Proxmox, mais l'IP répond au ping : probablement toujours là,
@@ -324,18 +351,16 @@ def run_ipam_pass(client, cfg, node_cache, guest_ip_data):
 
         fields = _drop_none({
             "Node": [node_row["id"]] if node_row else [],
-            "MAC": data.get("mac"),
-            "Hostname": name,
+            "MAC": data["mac"],
             "VLAN": [vlan_id] if vlan_id else [],
-            "FQDN": _resolve_fqdn(ip, data.get("fqdn_hint")),
             # "Free" reste toujours manuel : le collecteur ne scanne jamais une plage entière,
             # il ne voit que ce qui est assigné à un guest qu'il connaît déjà.
             "Status": status,
-            "Type": data.get("ip_type"),
+            "Type": data["ip_type"],
             # forme entière de l'adresse : tri/filtrage numérique correct
             # ("192.0.2.9" < "192.0.2.10" trie mal en texte)
             "IP_int": int(ipaddress.ip_address(ip)),
-            "Vendor": oui.lookup(data.get("mac")),
+            "Vendor": oui.lookup(data["mac"]),
         })
         try:
             client.upsert(
@@ -355,14 +380,14 @@ def run_ipam_pass(client, cfg, node_cache, guest_ip_data):
 
 
 def _enrich_manual_ipam(client, cfg, networks):
-    """Lignes IPAM `Source = Manual` : recalcule VLAN/Vendor/IP_int/FQDN/Hostname/Last_seen
-    à partir de la seule Address/MAC déjà saisies à la main. Ce sont des faits déductibles
-    de l'adresse elle-même (VLAN par subnet, Vendor par OUI...), pas des corrections
-    métier — contrairement à Type/Status/Notes, jamais touchés ici.
+    """Lignes IPAM `Source = Manual` : recalcule VLAN/Vendor/IP_int/Last_seen à partir de la
+    seule Address/MAC déjà saisies à la main. Ce sont des faits déductibles de l'adresse
+    elle-même (VLAN par subnet, Vendor par OUI...), pas des corrections métier —
+    contrairement à Type/Status/Notes, jamais touchés ici.
 
-    Ne dépend d'aucune source (Proxmox/Docker) : une IP sur un Node Physical, par exemple,
-    n'est jamais détectée par ailleurs (aucun code ne sonde l'IP d'un serveur physique),
-    donc sans cette passe une ligne manuelle resterait figée pour toujours après création.
+    Ne dépend d'aucune source (Proxmox/Docker) : l'IP d'un équipement hors Proxmox n'est
+    jamais détectée par ailleurs, donc sans cette passe une ligne manuelle resterait figée
+    pour toujours après création.
     """
     for row in client.fetch_all(cfg.TABLE_IPAM):
         source = client._select_value(row, "Source")
@@ -383,18 +408,7 @@ def _enrich_manual_ipam(client, cfg, networks):
             "VLAN": [vlan_id] if vlan_id else [],
             "Vendor": oui.lookup(row.get("MAC")),
             "IP_int": int(ipaddress.ip_address(address)),
-            "FQDN": _resolve_fqdn(address, None),
         })
-
-        # DNS d'abord : fiable et à jour dans cet environnement. Le nom du Node lié ne sert
-        # qu'en dernier recours (si le PTR n'existe pas pour cette adresse).
-        try:
-            fields["Hostname"] = socket.gethostbyaddr(address)[0].split(".")[0]
-        except OSError:
-            node_links = row.get("Node") or []
-            if node_links:
-                fields["Hostname"] = node_links[0]["value"]
-
         fields["Last_seen"] = datetime.now(timezone.utc).isoformat()
 
         try:
@@ -832,6 +846,14 @@ def _regler_pihole(depot, cfg):
     cfg.PIHOLE_VERIFY_TLS = reglages["verify_tls"]
 
 
+def _regler_domaine(depot, cfg):
+    """Le domaine saisi dans l'administration remplace DNS_SUFFIX ; sans saisie, la variable
+    sert telle quelle."""
+    reglage = reglage_domaine.lire(depot)
+    if reglage["administration"]:
+        cfg.DNS_SUFFIX = f".{reglage['domaine']}" if reglage["domaine"] else ""
+
+
 def _setup_logging(level):
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)-8s %(name)s: %(message)s")
 
@@ -897,6 +919,7 @@ def main():
             _regler_pihole(depot, cfg)
         except Exception:
             logger.exception("Réglages Pi-hole illisibles, les précédents sont conservés")
+        _regler_domaine(depot, cfg)
 
         due_for_nodes = (last_node_pass == 0.0 or force_inventaire
                          or (cycle_start - last_node_pass) >= cfg.INTERVAL_NODES)
@@ -911,13 +934,14 @@ def main():
         if due_for_nodes:
             logger.info("--- passe nodes/VMs ---")
             etat(en_cours="nœuds et machines virtuelles", note="nœuds et machines virtuelles…")
-            node_cache, guest_ip_data = run_node_pass(client, cfg)
+            node_cache, reseaux = run_node_pass(client, cfg)
             passes["noeuds"] = time.time()
             etat(en_cours="nœuds et machines virtuelles",
                  note=f"{len(node_cache)} nœuds inventoriés")
             logger.info("--- passe IPAM ---")
             etat(en_cours="adresses IP", note="adresses IP…")
-            run_ipam_pass(client, cfg, node_cache, guest_ip_data)
+            run_interface_pass(client, cfg, node_cache, reseaux)
+            run_ipam_pass(client, cfg, node_cache, reseaux)
             passes["ipam"] = time.time()
             if cfg.PIHOLES:
                 logger.info("--- passe DNS ---")

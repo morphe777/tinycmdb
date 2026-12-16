@@ -1,0 +1,29 @@
+{% extends "admin/cadre.html" %}
+{% block titre %}Domaine — Administration{% endblock %}
+{% block titre_admin %}Domaine local{% endblock %}
+
+{% block admin %}
+<p class="intro">Le domaine de votre réseau, celui des noms déclarés dans Pi-hole.
+  {% if not reglage.administration and reglage.domaine %}Réglage actuel : la variable
+  <code>DNS_SUFFIX</code>. Enregistrer ici la remplace.{% endif %}</p>
+
+<section class="bloc">
+  <h2>Domaine
+    {% call m.aide("Domaine local") %}
+      <p><b>Nom d'hôte et FQDN</b><br>Le nom d'hôte d'une adresse vient de son enregistrement
+        DNS ; le FQDN est ce nom suivi du domaine. Ni l'un ni l'autre ne se saisit.</p>
+      <p><b>Autre domaine</b><br>Un nom qui n'est pas dans ce domaine s'affiche en entier.</p>
+      <p><b>Collecte</b><br>Le collecteur l'ajoute aussi au nom d'une machine dont aucune
+        adresse n'est connue.</p>
+    {% endcall %}
+  </h2>
+  <form method="post" action="/admin/domaine" class="edition form-pihole">
+    <div class="champ">
+      <label for="d-domaine">Nom de domaine</label>
+      <input id="d-domaine" type="text" name="domaine" value="{{ saisie }}" autocomplete="off"
+             placeholder="example.test" spellcheck="false" maxlength="253">
+    </div>
+    <div class="barre-form"><button type="submit" class="bouton bouton-primaire">Enregistrer</button></div>
+  </form>
+</section>
+{% endblock %}

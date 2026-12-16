@@ -23,7 +23,7 @@ import version
 
 from . import ecriture, exposition, store
 
-TYPES_DOC = "noeud, conteneur, image, ip, vlan, application, cpu, composant, dns"
+TYPES_DOC = "noeud, conteneur, image, ip, vlan, application, cpu, composant, dns, interface"
 
 INVITE = ("Jeton requis : en-tête « Authorization: Bearer <jeton> ». Les jetons se créent "
           "dans Administration → Jetons de la console.")
@@ -60,7 +60,8 @@ def creer(data, redacteur):
         title="TinyCMDB",
         version=version.VERSION,
         description=("Inventaire d'infrastructure : nœuds, conteneurs, stacks, images, "
-                     "adresses IP, VLAN, applications, processeurs, composants matériels, DNS locaux."
+                     "adresses IP, VLAN, applications, processeurs, composants matériels, DNS locaux, "
+                     "interfaces réseau."
                      "\n\n" + INVITE),
         docs_url="/docs", redoc_url=None, openapi_url="/openapi.json",
     )

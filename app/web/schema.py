@@ -10,14 +10,15 @@ Trois provenances, et non deux :
               y est perdue au passage suivant.
 - ENRICHI   : recalculé par le collecteur MÊME sur les lignes `Source = Manual`. Ne
               concerne aujourd'hui que l'IPAM : tu saisis l'adresse, la MAC et le nœud,
-              le collecteur en déduit le VLAN, le constructeur, le FQDN, le hostname.
+              le collecteur en déduit le VLAN et le constructeur, et la console les noms
+              (Hostname, FQDN) d'après les enregistrements DNS relevés.
 - MANUEL    : jamais touché par le collecteur, dans aucun cas.
 
 Les lignes `Source = Manual` des tables Nœud, IPAM et Composant sont protégées
 intégralement (le collecteur ne les met pas à jour et ne les supprime jamais), à
-l'exception des champs ENRICHI ci-dessus. Container, Images, DNS, VLAN et Processeur n'ont
-pas de champ `Source` : les trois premières sont intégralement automatiques, les deux autres
-intégralement manuelles — le collecteur crée une ligne Processeur quand il rencontre un
+l'exception des champs ENRICHI ci-dessus. Container, Images, DNS, Interface, VLAN et Processeur
+n'ont pas de champ `Source` : les quatre premières sont créées et supprimées par le collecteur,
+hormis les champs MANUEL qu'elles portent, les deux autres intégralement manuelles — le collecteur crée une ligne Processeur quand il rencontre un
 modèle inconnu, avec ce que la machine dit d'elle-même, et n'y revient plus jamais.
 
 Un champ peut être *amorcé* par le collecteur puis rester à toi : posé à la création de la
@@ -51,7 +52,7 @@ _NODE = {
     "OS": AUTO, "vCPU": AUTO, "RAM_Gb": AUTO, "Disk_Gb": AUTO, "Backup": AUTO,
     "Guest_agent": AUTO, "Source": AUTO, "Last_seen": AUTO,
     # Liens posés par les autres passes (côté Container et IPAM), pas éditables ici.
-    "Container": AUTO, "IPAM": AUTO,
+    "Container": AUTO, "IPAM": AUTO, "Interfaces": AUTO,
     "Roles": MANUEL, "Criticality": MANUEL, "notes": MANUEL, "Application": MANUEL,
     # Le collecteur la lit pour joindre le socket-proxy, il ne l'écrit jamais.
     "Docker_IP": MANUEL,
@@ -88,11 +89,11 @@ _IPAM_AUTO_ROW = {
     "Address": AUTO, "IP_int": AUTO, "VLAN": AUTO, "Type": AUTO, "Node": AUTO,
     "FQDN": AUTO, "MAC": AUTO, "Vendor": AUTO, "Status": AUTO, "Source": AUTO,
     "Last_seen": AUTO, "Hostname": AUTO,
-    "Notes": MANUEL,
+    "Usage": MANUEL, "Notes": MANUEL,
 }
 _IPAM_MANUAL_ROW = {
     "Address": MANUEL, "MAC": MANUEL, "Node": MANUEL, "Type": MANUEL,
-    "Status": MANUEL, "Notes": MANUEL, "Source": MANUEL,
+    "Status": MANUEL, "Usage": MANUEL, "Notes": MANUEL, "Source": MANUEL,
     "IP_int": ENRICHI, "VLAN": ENRICHI, "FQDN": ENRICHI, "Vendor": ENRICHI,
     "Hostname": ENRICHI, "Last_seen": ENRICHI,
 }
@@ -117,7 +118,15 @@ _DNS = {
     "Application": MANUEL, "Notes": MANUEL,
 }
 
+# Une carte réseau est un fait de Proxmox ; pourquoi la machine est dans ce VLAN, non.
+_INTERFACE = {
+    "UID": AUTO, "Name": AUTO, "Node": AUTO, "Device": AUTO, "MAC": AUTO, "Bridge": AUTO,
+    "Tag": AUTO, "Addresses": AUTO, "Last_seen": AUTO,
+    "Usage": MANUEL,
+}
+
 _BY_TABLE = {
+    "interface": _INTERFACE,
     "dns": _DNS,
     "node": _NODE,
     "composant": _COMPOSANT,

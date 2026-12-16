@@ -18,8 +18,9 @@
       {% call m.aide("Audit des DNS") %}
         <p><b>Absente de l'IPAM</b> : la machine a disparu, ou son adresse n'a jamais été
           saisie. Le collecteur ne découvre que les adresses des invités Proxmox.</p>
-        <p><b>Sans rôle connu</b> : aucune application n'a ce nom dans son URL, aucune
-          machine ne le porte, aucun alias ne le vise.</p>
+        <p><b>CNAME sans application</b> : un alias existe pour un service. Le lien se choisit
+          sur la fiche du nom ou sur celle de l'application. Un enregistrement A peut ne
+          nommer qu'une machine : il n'est pas réclamé.</p>
         <p><b>Sans requête</b> : compté par le collecteur, mesure après mesure. Un outil de supervision
           qui interroge un nom suffit à le faire paraître utilisé.</p>
       {% endcall %}

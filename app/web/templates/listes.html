@@ -51,6 +51,55 @@
 </table></div>
 {% endmacro %}
 
+{#
+  Les pattes réseau d'une machine (voir store.py, `_lier_interfaces`). En modification,
+  l'usage de chacune se saisit ici même : c'est en les voyant ensemble qu'on sait le dire.
+#}
+{% macro table_pattes(n, edition=false) %}
+<div class="tbl-scroll"><table class="tbl">
+  <thead><tr>
+    <th>Interface</th><th>VLAN</th><th>Usage</th><th>Adresses</th><th>Nom d'hôte</th><th>MAC</th>
+  </tr></thead>
+  <tbody>
+  {% for p in n.pattes %}
+  {% set o = p.objet %}
+  <tr>
+    <td>{% if p.nom %}<a href="{{ o.url }}">{{ p.nom }}</a>{% if p.appareil and p.appareil != p.nom %} <span class="vide">{{ p.appareil }}</span>{% endif %}
+        {% else %}<span class="vide" title="Adresse saisie : aucune interface n'est relevée sur cette machine">non relevée</span>{% endif %}</td>
+    <td>{% for v in p.vlans %}{% if v.vlan %}<a href="{{ v.vlan.url }}">{{ v.nom }}</a>{% else %}{{ v.nom }}{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="vide">—</span>{% endfor %}</td>
+    <td class="{{ 'ligne-champ' if edition }}">{% if edition %}<input type="text" name="usage.{{ o.kind }}.{{ o.id }}" value="{{ p.usage or '' }}" maxlength="255"
+               aria-label="Usage de {{ p.nom or o.name }}">
+        {% elif p.usage %}{{ p.usage }}
+        {% elif n.multi_vlan %}<span class="alerte-inline">à préciser</span>
+        {% else %}<span class="vide">—</span>{% endif %}</td>
+    <td>{% for a in p.adresses %}{% set ip = p.ips|selectattr('name', 'equalto', a)|first %}{% if ip %}<a href="{{ ip.url }}">{{ a }}</a>{% else %}{{ a }}{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="vide">—</span>{% endfor %}</td>
+    <td>{{ p.noms|join(', ') }}</td>
+    <td><code>{{ p.mac or '' }}</code></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+
+{% macro table_multi_vlan(objs) %}
+<div class="tbl-scroll"><table class="tbl">
+  <thead><tr>
+    <th>Machine</th><th>Type</th><th>VLAN</th><th class="num">Interfaces</th><th>Sans usage</th>
+  </tr></thead>
+  <tbody>
+  {% for n in objs %}
+  <tr>
+    <td>{{ m.lien(n) }}</td>
+    <td>{{ m.badge(n.sel('Type') or '—') }}</td>
+    <td>{{ n.vlans|map(attribute='nom')|join(', ') }}</td>
+    <td class="num">{{ n.pattes|length }}</td>
+    <td><a href="{{ n.url }}?edition=1#interfaces">{% for p in n.pattes_sans_usage %}{{ p.nom or p.adresses|join(', ') }}{{ ', ' if not loop.last }}{% endfor %}</a></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}
+
 {% macro table_conteneurs(objs) %}
 <div class="tbl-scroll"><table class="tbl">
   <thead><tr>

@@ -33,7 +33,8 @@ _jeton = contextvars.ContextVar("jeton_mcp", default=None)
 INSTRUCTIONS = """TinyCMDB est l'inventaire d'infrastructure : nœuds (machines physiques, VM, LXC, \
 équipements), leur matériel (processeur, carte mère, mémoire, cartes PCIe, disques, \
 périphériques USB et la VM qui les reçoit), la configuration Proxmox de chaque invité, \
-conteneurs et stacks Docker, images et leurs CVE, adresses IP, VLAN, applications au sens \
+conteneurs et stacks Docker, images et leurs CVE, interfaces réseau, adresses IP, VLAN, noms DNS, \
+applications au sens \
 métier, et les liens entre eux.
 
 Commence par l'outil `guide` si tu n'as jamais utilisé ce serveur : il explique le modèle, \
@@ -99,7 +100,8 @@ def creer(data, redacteur):
     def schema(type: str | None = None) -> dict:
         """Tables et champs : nom exact, type, provenance possible (auto / enrichi / manuel)
         et, pour les listes, les options admises. `type` limite la réponse à un type :
-        noeud, conteneur, image, ip, vlan, application, cpu, composant ou dns."""
+        noeud, conteneur, image, ip, vlan, application, cpu, composant, dns
+        ou interface."""
         _courant()
         try:
             return exposition.schema_public(snap(), type)
@@ -110,7 +112,7 @@ def creer(data, redacteur):
     def rechercher(texte: str) -> dict:
         """Recherche dans tout l'inventaire : nom, IP, MAC, FQDN, OS, ports, stack, chemin
         de compose, image, rôle, processeur, carte mère, composant (modèle, chipset, numéro
-        de série), nom DNS… Renvoie au plus 60 références {type, id, nom}."""
+        de série), nom DNS, interface… Renvoie au plus 60 références {type, id, nom}."""
         _courant()
         if len((texte or "").strip()) < 2:
             raise ToolError("Deux caractères au moins.")
@@ -121,7 +123,7 @@ def creer(data, redacteur):
                champs: list[str] | None = None, vides: bool = False, limite: int = 50,
                depart: int = 0) -> dict:
         """Liste les objets d'un type (noeud, conteneur, image, ip, vlan, application, cpu,
-        composant, dns), avec leurs champs.
+        composant, dns, interface), avec leurs champs.
 
         `filtre` : texte cherché dans tous les champs. `filtres` : conditions exactes, toutes
         requises — {"Arch": "arm64"}, {"RAM_Gb": ">=16"}, {"Category": "Disk",
@@ -145,7 +147,7 @@ def creer(data, redacteur):
     def contexte(type: str, id: int | None = None, cle: str | None = None) -> dict:
         """Un objet et tout son voisinage en un seul appel : pour un nœud, son hôte, son
         processeur et ses caractéristiques, ses composants et ceux qui lui sont attribués,
-        ses invités, conteneurs et adresses ; pour un conteneur ou une application, la
+        ses interfaces réseau, ses invités, conteneurs et adresses ; pour un conteneur ou une application, la
         chaîne hôte → hyperviseur → matériel. À préférer à une suite de `lire` dès qu'il
         s'agit de raisonner (dépannage, conception). `type` + `id`, ou `type="stack"` +
         `cle` (« hôte/nom »)."""

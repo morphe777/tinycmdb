@@ -111,6 +111,8 @@ def _libelle(kind, ligne):
     parlant."""
     if kind in ("composant", "dns") and ligne.get("Name"):
         return ligne["Name"]
+    if kind == "interface" and ligne.get("Node"):
+        return f"{ligne['Node'][0]['value']} · {ligne.get('Name')}"
     return ligne.get(modele.table(kind).cle)
 
 
@@ -209,6 +211,8 @@ class _Lecture:
                 elif c.type == "lien":
                     cible = r[c.colonne]
                     ligne[c.nom] = [self.lien(c.cible, cible)] if cible is not None else []
+                elif c.type == "calcule":
+                    ligne[c.nom] = None  # posé par la console, une fois toutes les lignes lues
                 else:  # liens, inverse
                     ligne[c.nom] = [self.lien(c.cible, i) for i in relations[c.nom].get(r["id"], [])]
             for p in self.perso.get(kind, []):
@@ -377,6 +381,8 @@ class Depot:
                         persos[nom] = (perso[nom], valeur)
                         continue
                     raise ErreurDonnee(f"champ inconnu sur {t.libelle} : {nom}")
+                if c.type == "calcule":
+                    raise ErreurDonnee(f"{nom} : champ calculé, il ne s'écrit pas")
                 if c.type == "inverse":
                     raise ErreurDonnee(f"{nom} : champ calculé, il se modifie depuis "
                                        f"{modele.table(c.cible).libelle}")

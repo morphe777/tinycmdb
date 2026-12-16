@@ -95,6 +95,15 @@ def champs_de_cpu(cpu):
              "TDP_W", "L3_MB", "x86_level", "iGPU", "Virtualization", "Max_RAM_Gb")}
 
 
+def interfaces(node):
+    """Les pattes réseau d'une machine. `type` et `id` disent sur quel objet écrire `Usage` :
+    l'interface relevée, ou l'adresse quand aucune interface ne la porte."""
+    return [{**resume(p["objet"]), "appareil": p["appareil"],
+             "vlans": [v["nom"] for v in p["vlans"]], "mac": p["mac"],
+             "adresses": p["adresses"], "noms": p["noms"], "usage": p["usage"]}
+            for p in node.pattes]
+
+
 def objet(snap, obj):
     """Description complète d'un objet : ses champs, leur provenance, ses relations, et ce
     qu'on peut y modifier."""
@@ -122,12 +131,17 @@ def objet(snap, obj):
             "peripheriques_attribues": _resumes(obj.devices),
             "dns": _resumes(obj.dns),
         }
+        sortie["interfaces"] = interfaces(obj)
+        sortie["vlans"] = [v["nom"] for v in obj.vlans]
+        sortie["multi_vlan"] = obj.multi_vlan
+    elif k == "interface":
+        sortie["liens"] = {"noeud": resume(obj.node), "adresses": _resumes(obj.ips),
+                           "vlans": _resumes(v["vlan"] for v in obj.vlans)}
     elif k == "dns":
         sortie["liens"] = {
             "adresses": _resumes(obj.ips), "noeuds": _resumes(obj.nodes),
             "cibles": _resumes(obj.cibles), "alias": _resumes(obj.alias),
             "applications": _resumes(obj.apps),
-            "applications_directes": _resumes(obj.apps_directes),
         }
         sortie["adresses_finales"] = obj.adresses
         sortie["constats"] = obj.constats
@@ -150,7 +164,7 @@ def objet(snap, obj):
         }
     elif k == "ipam":
         sortie["liens"] = {"noeud": resume(obj.node), "vlan": resume(obj.vlan),
-                           "dns": _resumes(obj.dns)}
+                           "interfaces": _resumes(obj.interfaces), "dns": _resumes(obj.dns)}
     elif k == "vlan":
         sortie["liens"] = {"adresses": _resumes(obj.ips)}
     elif k == "application":
@@ -295,6 +309,9 @@ def contexte(snap, obj):
         sortie["invites"] = [_noeud_compact(snap, g, materiel=False) for g in obj.children]
         sortie["conteneurs"] = [ligne_liste(snap, c, vides=False) for c in obj.containers]
         sortie["adresses"] = [ligne_liste(snap, ip, vides=False) for ip in obj.ips]
+        sortie["dns"] = [ligne_liste(snap, d, vides=False) for d in obj.dns]
+    elif k == "interface":
+        sortie["noeud"] = _noeud_compact(snap, obj.node, materiel=False)
     elif k == "container":
         sortie["hote"] = _noeud_compact(snap, obj.host)
         if obj.host and obj.host.parent:
@@ -398,7 +415,8 @@ def etat(snap):
                    "stacks": len(snap.stacks), "images": len(snap.images),
                    "adresses": len(snap.ips), "vlan": len(snap.vlans),
                    "applications": len(snap.apps), "processeurs": len(snap.cpus),
-                   "composants": len(snap.composants), "dns": len(snap.dns), **snap.totals},
+                   "composants": len(snap.composants), "dns": len(snap.dns),
+                   "interfaces": len(snap.interfaces), **snap.totals},
     }
 
 

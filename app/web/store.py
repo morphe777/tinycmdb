@@ -20,7 +20,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
-from cmdb import pihole, sauvegarde
+from cmdb import domaine, pihole, sauvegarde
 from cmdb.depot import Depot
 
 from . import schema
@@ -50,7 +50,12 @@ URL_PREFIX = {
     "cpu": "cpu",
     "composant": "composant",
     "dns": "dns",
+    "interface": "interface",
 }
+
+# Types d'adresse qui ne désignent pas une machine : ni l'absence de machine, ni l'absence de
+# nom n'y sont une anomalie. Une plage DHCP se déclare à l'adresse, pas une par une.
+IP_SANS_MACHINE = ("gateway", "vip", "broadcast", "dhcp-pool")
 
 # Jours sans requête au-delà desquels un nom DNS est dit inutilisé (décision du 2026-12-15).
 DNS_INUTILISE_JOURS = 30
@@ -270,6 +275,8 @@ class Snapshot:
         self.cpus = [Obj("cpu", r, "Name") for r in lignes("cpu")]
         self.composants = [Obj("composant", r, "Name") for r in lignes("composant")]
         self.dns = [Obj("dns", r, "Name") for r in lignes("dns")]
+        self.interfaces = [Obj("interface", r, "Name") for r in lignes("interface")]
+        self.domaine = domaine.en_vigueur(self.parametres.get(domaine.CLE))
         for c in self.composants:
             # Un composant saisi sans nom reste désignable : par son modèle, sinon sa clé.
             if not c.get("Name"):
@@ -285,12 +292,14 @@ class Snapshot:
             "cpu": {o.id: o for o in self.cpus},
             "composant": {o.id: o for o in self.composants},
             "dns": {o.id: o for o in self.dns},
+            "interface": {o.id: o for o in self.interfaces},
         }
 
         self._link_graph()
         self._marquer_perdus()
         self._lier_dns()
         self._sort()
+        self._lier_interfaces()
         self.queues = _build_queues(self)
 
     # -- résolution des liens ------------------------------------------------
@@ -409,12 +418,12 @@ class Snapshot:
             app.hors_stack = [c for c in app.containers if not c.stack]
 
     def _lier_dns(self):
-        """DNS -> adresse -> machine, et DNS -> application.
+        """DNS -> adresse -> machine, et le nom de chaque adresse.
 
-        Tout se déduit : l'adresse par sa valeur, un CNAME en suivant sa cible, et
-        l'application par son URL, qui porte déjà le nom. Seul un nom qui n'apparaît dans
-        aucune URL demande un lien à la main. Après `_marquer_perdus` : ce que Pi-hole ne
-        montre plus n'est plus une anomalie à traiter.
+        L'adresse se déduit de la valeur (au bout des alias pour un CNAME), la machine de
+        l'adresse. L'application, elle, est une saisie : une URL ne dit pas toujours le nom
+        du service. Après `_marquer_perdus` : ce que Pi-hole ne montre plus n'est plus une
+        anomalie à traiter.
         """
         ips = {}
         for ip in self.ips:
@@ -445,30 +454,101 @@ class Snapshot:
             d.adresses = sorted({f.get("Target") for f in finaux if f.get("Target")})
             d.ips = [ips[a] for a in map(_ip_to_int, d.adresses) if a in ips]
             d.nodes = list({ip.node.id: ip.node for ip in d.ips if ip.node}.values())
-            d.apps_directes = self._resolve("application", d.row, "Application")
-            d.apps = list(d.apps_directes)
-
-        # Domaines servis localement : le parent de chaque nom (« home.test » pour
-        # « wiki.home.test »). Une URL d'un autre domaine n'a rien à faire dans Pi-hole.
-        actifs = {n: [d for d in ds if not d.perdu] for n, ds in par_nom.items()}
-        actifs = {n: ds for n, ds in actifs.items() if ds}
-        domaines = {n.split(".", 1)[1] for n in actifs if "." in n}
-        self.apps_sans_dns = []
-        for app in self.apps:
-            hotes = {h for h in (_hote_url(app.get("URL")), _hote_url(app.get("URL 2"))) if h}
-            for hote in sorted(hotes):
-                trouves = _dns_pour(actifs, hote)
-                for d in trouves:
-                    if app not in d.apps:
-                        d.apps.append(app)
-                if not trouves and "." in hote and hote.split(".", 1)[1] in domaines \
-                        and app not in self.apps_sans_dns:
-                    self.apps_sans_dns.append(app)
-
-        for d in self.dns:
+            d.apps = self._resolve("application", d.row, "Application")
             for obj in d.ips + d.nodes + d.apps:
                 obj.dns.append(d)
             d.constats = [] if d.perdu else _constats_dns(d)
+
+        # Le nom d'hôte d'une adresse : ses enregistrements A et AAAA, et rien d'autre. Un
+        # joker ne nomme personne. Posé dans la ligne pour se lire comme les autres champs.
+        self.noms_par_adresse = {}
+        for d in self.dns:
+            if d.sel("Type") != "CNAME" and not d.perdu and "*" not in d.name:
+                self.noms_par_adresse.setdefault(_ip_to_int(d.get("Target")), set()).add(
+                    domaine.noms(d.name, self.domaine))
+        self.noms_par_adresse.pop(None, None)
+        for ip in self.ips:
+            ip.noms = self._noms(ip.get("Address"))
+            ip.row["Hostname"] = ", ".join(dict.fromkeys(court for court, _ in ip.noms)) or None
+            ip.row["FQDN"] = ", ".join(dict.fromkeys(c for _, c in ip.noms if c)) or None
+
+    def _noms(self, adresse):
+        return sorted(self.noms_par_adresse.get(_ip_to_int(adresse), ()),
+                      key=lambda n: (n[0], n[1] or ""))
+
+    def _vlans_de(self, adresse):
+        valeur = _ip_to_int(adresse)
+        if valeur is None:
+            return []
+        adresse = ipaddress.ip_address(valeur)
+        return [v for v in self.vlans if v.network is not None and adresse in v.network][:1]
+
+    def _lier_interfaces(self):
+        """Les pattes réseau de chaque machine (`node.pattes`) et les VLAN où elle est présente.
+
+        Une patte est une interface relevée sur Proxmox ou, pour une adresse qu'aucune
+        interface ne porte, l'adresse elle-même : hors Proxmox, on ne connaît rien d'autre.
+        C'est l'objet dont elle vient qui porte l'usage.
+
+        Une carte sans étiquette ni adresse compte pour un VLAN à part : sur un pont qui
+        connaît les VLAN, elle les reçoit tous.
+        """
+        par_tag = {str(v.num("vlan_id")): v for v in self.vlans if v.num("vlan_id") is not None}
+        for node in self.nodes:
+            node.interfaces = []
+        for ip in self.ips:
+            ip.interfaces = []
+        for i in self.interfaces:
+            cibles = self._resolve("node", i.row, "Node")
+            i.node = cibles[0] if cibles else None
+            i.adresses = [a.strip() for a in (i.get("Addresses") or "").split(",") if a.strip()]
+            i.ips = []
+            i.vlans = []
+            if i.node:
+                i.name = f"{i.node.name} · {i.get('Name')}"
+                i.node.interfaces.append(i)
+        self.interfaces.sort(key=lambda o: o.name.lower())
+
+        for node in self.nodes:
+            node.interfaces.sort(key=lambda i: _ordre_naturel(i.get("Name")))
+            actives = [i for i in node.interfaces if not i.perdu]
+            libres = []
+            for ip in node.ips:
+                if ip.perdu:
+                    continue
+                mac = (ip.get("MAC") or "").upper()
+                porteuses = ([i for i in actives if ip.name in i.adresses]
+                             or [i for i in actives if mac and i.get("MAC") == mac][:1])
+                for i in porteuses:
+                    i.ips.append(ip)
+                    ip.interfaces.append(i)
+                if not porteuses:
+                    libres.append(ip)
+
+            node.pattes = []
+            for i in actives:
+                adresses = i.adresses or [ip.name for ip in i.ips]
+                tags = _tags(i.get("Tag"))
+                if tags:
+                    vlans = [_vlan(par_tag.get(t), f"VLAN {t}") for t in tags]
+                else:
+                    vlans = [_vlan(v) for a in adresses for v in self._vlans_de(a)]
+                if not vlans and not adresses:
+                    vlans = [_vlan(None, f"non étiqueté ({i.get('Bridge') or 'sans pont'})")]
+                i.vlans = list({v["cle"]: v for v in vlans}.values())
+                node.pattes.append(self._patte(i, i.get("Name"), i.vlans, adresses, i.ips))
+            for ip in libres:
+                vlans = [_vlan(ip.vlan)] if ip.vlan else []
+                node.pattes.append(self._patte(ip, None, vlans, [ip.name], [ip]))
+            node.vlans = list({v["cle"]: v for p in node.pattes for v in p["vlans"]}.values())
+            node.multi_vlan = len(node.vlans) > 1
+            node.pattes_sans_usage = [p for p in node.pattes if not p["usage"]]
+
+    def _patte(self, objet, nom, vlans, adresses, ips):
+        return {"objet": objet, "nom": nom, "appareil": objet.get("Device"), "vlans": vlans,
+                "mac": objet.get("MAC"), "adresses": adresses, "ips": ips,
+                "noms": list(dict.fromkeys(c for a in adresses for c, _ in self._noms(a))),
+                "usage": (objet.get("Usage") or "").strip() or None}
 
     def _sort(self):
         key = lambda o: o.name.lower()
@@ -524,7 +604,7 @@ class Snapshot:
         disparaître personne.
         """
         for population in (self.nodes, self.containers, self.images, self.ips, self.composants,
-                           self.dns):
+                           self.dns, self.interfaces):
             for obj in population:
                 obj.perdu = False
             autos = [o for o in population if not o.is_manual and o.dt("Last_seen")]
@@ -708,7 +788,7 @@ class Snapshot:
         now = datetime.now(timezone.utc)
         out = []
         for population in (self.nodes, self.containers, self.images, self.ips, self.composants,
-                           self.dns):
+                           self.dns, self.interfaces):
             autos = [o for o in population if not o.is_manual and o.dt("Last_seen")]
             if not autos:
                 continue
@@ -945,9 +1025,12 @@ class Snapshot:
             yield image, [image.name, image.get("Repository"), image.get("Registry"),
                           image.get("Tag"), image.get("Digest_local"), image.get("Available_version")]
         for ip in self.ips:
-            yield ip, [ip.name, ip.get("MAC"), ip.get("Hostname"), ip.get("FQDN"), ip.get("Vendor")]
+            yield ip, [ip.name, ip.get("MAC"), ip.get("Hostname"), ip.get("FQDN"), ip.get("Vendor"),
+                       ip.get("Usage")]
         for d in self.dns:
             yield d, [d.name, d.get("Target"), " ".join(d.adresses), d.get("Notes")]
+        for i in self.interfaces:
+            yield i, [i.name, i.get("Device"), i.get("MAC"), i.get("Addresses"), i.get("Usage")]
         for app in self.apps:
             yield app, [app.name, " ".join(app.multi("Capability")), app.get("URL"), app.get("Notes")]
         for vlan in self.vlans:
@@ -992,6 +1075,17 @@ def _build_queues(snap):
     ip_to_check = [i for i in snap.ips if i.sel("Status") == "To check"]
     nodes_no_ip = [n for n in snap.nodes if not n.ips]
     dns = lambda constat: [d for d in snap.dns if constat in d.constats]
+    # Ce qui doit mener à une machine, et porter un nom.
+    ip_de_machine = [i for i in snap.ips if not i.perdu and i.sel("Status") != "Free"
+                     and (i.sel("Type") or "").lower() not in IP_SANS_MACHINE
+                     and not (i.vlan and i.name == (i.vlan.get("gateway") or "").strip())]
+    ip_sans_noeud = [i for i in ip_de_machine if not i.node]
+    # Sans aucun enregistrement relevé (pas de Pi-hole), l'absence de nom ne veut rien dire.
+    ip_sans_nom = [i for i in ip_de_machine if not i.noms] if snap.dns else []
+    multi_vlan = [n for n in snap.nodes if n.multi_vlan and n.pattes_sans_usage]
+    # Une application posée directement sur une machine est jointe par l'adresse de celle-ci.
+    apps_sans_acces = [a for a in snap.apps if not any(not d.perdu for d in a.dns)
+                       and not any(n.ips for n in a.vms)]
     apps_empty = [a for a in snap.apps if not a.containers and not a.vms]
 
     return [
@@ -1001,6 +1095,9 @@ def _build_queues(snap):
         _q("containers-down", "Conteneurs arrêtés ou en redémarrage permanent",
            "un redémarrage en boucle est une panne, pas un état",
            "crit", containers_down, "conteneurs"),
+        _q("multi-vlan", "Machines présentes dans plusieurs VLAN",
+           "elles peuvent contourner le pare-feu : dire l'usage de chaque interface, ou la retirer",
+           "crit", multi_vlan, "machines"),
         _q("updates", "Images avec une version plus récente disponible",
            "remontée par Cup depuis le registre d'origine",
            "warn", images_update, "images"),
@@ -1019,15 +1116,21 @@ def _build_queues(snap):
         _q("dns-cible-inconnue", "CNAME sans cible connue",
            "l'alias vise un nom qui n'existe pas dans les DNS locaux",
            "warn", dns("dns-cible-inconnue"), "noms"),
-        _q("apps-sans-dns", "Applications dont l'URL n'a pas de DNS local",
-           "l'URL est dans un domaine servi par Pi-hole, mais aucun enregistrement n'y mène",
-           "warn", snap.apps_sans_dns, "applications"),
+        _q("ip-sans-noeud", "Adresses IP sans machine",
+           "hors passerelles, VIP, broadcast, plages DHCP et adresses libres",
+           "warn", ip_sans_noeud, "adresses"),
+        _q("dns-sans-application", "CNAME sans application",
+           "un alias existe pour un service : dire lequel",
+           "warn", dns("dns-sans-application"), "noms"),
+        _q("apps-sans-dns", "Applications sans nom DNS ni adresse IP",
+           "aucun nom DNS lié, et aucune machine liée directement",
+           "warn", apps_sans_acces, "applications"),
+        _q("ip-sans-dns", "Adresses IP sans nom d'hôte",
+           "aucun enregistrement A ne mène à cette adresse",
+           "info", ip_sans_nom, "adresses"),
         _q("dns-inutilise", "DNS sans requête depuis %d jours" % DNS_INUTILISE_JOURS,
            "candidats au ménage dans Pi-hole, après vérification",
            "info", dns("dns-inutilise"), "noms"),
-        _q("dns-sans-lien", "DNS sans rôle connu",
-           "ni application, ni machine de ce nom, ni cible d'un alias",
-           "info", dns("dns-sans-lien"), "noms"),
         _q("stacks-no-app", "Stacks sans application associée",
            "sans application, ni criticité ni consigne : rien ne dit ce qu'on casse en les arrêtant",
            "info", stacks_no_app, "stacks"),
@@ -1051,15 +1154,6 @@ def _build_queues(snap):
 
 # --------------------------------------------------------------------------- DNS
 
-def _hote_url(url):
-    """Nom d'hôte d'une URL d'application ; None si elle désigne une adresse IP."""
-    try:
-        hote = (urlsplit((url or "").strip()).hostname or "").rstrip(".")
-    except ValueError:
-        return None
-    return None if not hote or _ip_to_int(hote) is not None else hote
-
-
 def _dns_pour(par_nom, nom):
     """Enregistrements qui répondent pour ce nom : le sien, sinon le joker le plus proche."""
     nom = (nom or "").lower()
@@ -1070,14 +1164,6 @@ def _dns_pour(par_nom, nom):
         if f"*.{nom}" in par_nom:
             return par_nom[f"*.{nom}"]
     return []
-
-
-def _nom_de_machine(d):
-    """Le nom est-il celui de la machine où il mène ? Comparé aux seuls noms de nœud : le
-    `Hostname` de l'IPAM vient du DNS lui-même, il donnerait toujours raison au DNS."""
-    reduit = lambda t: re.sub(r"[^a-z0-9]", "", (t or "").lower())
-    candidats = {reduit(d.name), reduit(d.name.split(".")[0])}
-    return any(reduit(n.name) in candidats for n in d.nodes if reduit(n.name))
 
 
 def dns_jours_sans_requete(d):
@@ -1105,8 +1191,9 @@ def _constats_dns(d):
     jours = dns_jours_sans_requete(d)
     if jours is not None and jours >= DNS_INUTILISE_JOURS:
         constats.append("dns-inutilise")
-    if not d.apps and not d.alias and not _nom_de_machine(d):
-        constats.append("dns-sans-lien")
+    # Un alias existe pour un service ; un enregistrement A peut ne nommer qu'une machine.
+    if d.sel("Type") == "CNAME" and not d.apps:
+        constats.append("dns-sans-application")
     return constats
 
 
@@ -1121,6 +1208,30 @@ _CHEMINS_ICONE = ("/favicon.ico", "/apple-touch-icon.png", "/favicon.png", "/fav
 # disques), les périphériques USB ensuite.
 _ORDRE_CATEGORIES = ("GPU", "Accelerator", "Network", "Wireless", "Storage controller", "Disk",
                      "USB controller", "USB device", "Other")
+
+
+def _tags(texte):
+    """Numéros de VLAN d'une carte : « 20 », ou « 10;20-22 » pour une carte qui en reçoit
+    plusieurs."""
+    numeros = []
+    for morceau in (texte or "").split(";"):
+        bornes = [b.strip() for b in morceau.split("-")]
+        if not all(b.isdigit() for b in bornes):
+            continue
+        debut, fin = int(bornes[0]), min(int(bornes[-1]), 4094)
+        numeros += [str(n) for n in range(debut, fin + 1)]
+    return numeros
+
+
+def _vlan(vlan, libelle=None):
+    """Un VLAN du référentiel ; à défaut, ce qu'on sait dire de lui."""
+    return {"cle": vlan.id if vlan else libelle, "nom": vlan.name if vlan else libelle,
+            "vlan": vlan}
+
+
+def _ordre_naturel(texte):
+    return [(0, int(m), "") if m.isdigit() else (1, 0, m)
+            for m in re.split(r"(\d+)", (texte or "").lower()) if m]
 
 
 def _ordre_ip(ip):

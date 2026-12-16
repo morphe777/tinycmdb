@@ -5,7 +5,7 @@
 {% block admin %}
 <p class="intro">Tout ce que la base permet de faire et que les fiches ne couvrent pas :
   définir les listes et les champs, importer ou exporter en masse, retrouver ce qui a été
-  écrit, sauvegarder, régler Pi-hole, ouvrir l'accès aux applications et aux agents.</p>
+  écrit, sauvegarder, régler Pi-hole et le domaine, ouvrir l'accès aux applications et aux agents.</p>
 
 <div class="admin-cartes">
   <a class="admin-carte" href="/admin/listes">
@@ -37,6 +37,11 @@
     <b>Pi-hole</b>
     <span>{{ nb_pihole ~ ' Pi-hole relevé' ~ ('s' if nb_pihole > 1) if nb_pihole else 'non configuré' }}</span>
     <small>Adresse et mot de passe pour relever les DNS locaux.</small>
+  </a>
+  <a class="admin-carte" href="/admin/domaine">
+    <b>Domaine</b>
+    <span>{{ domaine or 'non configuré' }}</span>
+    <small>Celui de vos noms d'hôte, pour calculer les FQDN.</small>
   </a>
   <a class="admin-carte" href="/admin/jetons">
     <b>Jetons API / MCP</b>

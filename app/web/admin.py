@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, RedirectResponse, Response
 from starlette.datastructures import FormData
 
 import signaux
-from cmdb import modele, pihole, sauvegarde
+from cmdb import domaine, modele, pihole, sauvegarde
 from cmdb.depot import ErreurDonnee
 
 from . import ecriture, exposition, store
@@ -238,6 +238,7 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
                     copie=copie, nb_copies=len(sauvegarde.lister(cfg.BACKUP_DIR)),
                     nb_jetons=sum(1 for j in jetons if not j["revoque"]),
                     nb_pihole=len(pihole.adresses(pihole.lire(depot)["url"])),
+                    domaine=domaine.lire(depot)["domaine"],
                     journal=depot.journal(limite=8))
 
     # -- listes --------------------------------------------------------------
@@ -507,6 +508,28 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
                                                "le résultat s'affiche sur la page État.")
         return _retour("/admin/pihole", ok="Réglages enregistrés, pris en compte au prochain "
                                            "passage du collecteur (une heure au plus).")
+
+    # -- domaine -------------------------------------------------------------
+    def page_domaine(request, saisie=None, **contexte):
+        reglage = domaine.lire(depot)
+        return page(request, "domaine.html", reglage=reglage,
+                    saisie=reglage["domaine"] if saisie is None else saisie, **contexte)
+
+    @r.get("/domaine")
+    def reglage_domaine(request: Request):
+        return page_domaine(request)
+
+    @r.post("/domaine")
+    async def enregistrer_domaine(request: Request):
+        f = await formulaire(request)
+        try:
+            valeur = domaine.enregistrer(depot, f.get("domaine"), ACTEUR)
+        except ValueError as exc:
+            return page_domaine(request, f.get("domaine") or "", erreur=str(exc))
+        # L'écriture vient de ce processus : l'instantané ne la verrait pas de lui-même.
+        data.get(force=True)
+        return _retour("/admin/domaine", ok=f"Domaine enregistré : {valeur}." if valeur
+                       else "Domaine effacé : les noms s'affichent en entier.")
 
     # -- jetons --------------------------------------------------------------
     @r.get("/jetons")

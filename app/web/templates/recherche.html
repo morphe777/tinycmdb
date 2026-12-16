@@ -42,6 +42,7 @@
           {% elif o.kind == 'image' %}{{ o.get('Registry') }}{% if o.get('Tag') %} · {{ o.get('Tag') }}{% endif %}
           {% elif o.kind == 'ipam' %}{% if o.get('Hostname') %}{{ o.get('Hostname') }}{% endif %}
             {% if o.get('Vendor') %} · {{ o.get('Vendor') }}{% endif %}
+          {% elif o.kind == 'interface' %}{{ o.get('Addresses') or '' }}{% if o.get('Usage') %} · {{ o.get('Usage') }}{% endif %}
           {% elif o.kind == 'dns' %}{{ o.sel('Type') }} · {{ o.get('Target') }}
           {% elif o.kind == 'vlan' %}{{ o.get('subnet') }}
           {% elif o.kind == 'application' %}{{ o.containers|length }} conteneurs

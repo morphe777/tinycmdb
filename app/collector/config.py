@@ -93,6 +93,7 @@ def load():
     # IPAM alimenté uniquement à partir des données Proxmox (IP/MAC des guests).
     cfg.TABLE_VLAN = "vlan" if cfg.PROXMOX_URL else None
     cfg.TABLE_IPAM = "ipam" if cfg.PROXMOX_URL else None
+    cfg.TABLE_INTERFACE = "interface" if cfg.PROXMOX_URL else None
 
     if not cfg.PROXMOX_URL and not cfg.DOCKER_HOSTS:
         raise ConfigError(

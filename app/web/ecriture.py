@@ -122,7 +122,11 @@ CHAMPS = {
         ("Node", "lien:node"),
         ("Type", "select"),
         ("Status", "select"),
+        ("Usage", "texte"),
         ("Notes", "long"),
+    ],
+    "interface": [
+        ("Usage", "texte"),
     ],
     "application": [
         ("Name", "texte"),
@@ -242,6 +246,8 @@ def applicable(obj, champ, pilote=COURANTE):
     """Le champ a-t-il un sens sur cette ligne ? `pilote` est la valeur du champ qui décide
     quand elle est en train de changer — « ce nœud devient une VM » ouvre son vmid dans la
     même saisie ; sinon, celle qui est enregistrée."""
+    if obj.kind == "ipam" and champ == "Usage" and obj.interfaces:
+        return False  # il se saisit sur l'interface : deux endroits finiraient par se contredire
     if pilote is COURANTE and obj.kind in PILOTES:
         pilote = obj.sel(PILOTES[obj.kind][0])
     return applicable_pour(obj.kind, champ, pilote)
@@ -310,7 +316,7 @@ LIBELLES = {
     "Assigned_to": "Utilisé par (VM en passthrough)", "Model": "Modèle", "Reference": "Référence",
     "Chipset": "Chipset", "Serial": "Numéro de série", "Ports": "Ports",
     "Speed_Mbps": "Vitesse (Mbit/s)", "Capacity_Gb": "Capacité (Go)", "Standard": "Norme",
-    "Firmware": "Micrologiciel",
+    "Firmware": "Micrologiciel", "Usage": "Usage",
     "VRAM_Gb": "Mémoire graphique (Go)", "Shared_memory": "Mémoire partagée",
     "GPU_cores": "Cœurs graphiques", "Compute_API": "Interfaces de calcul",
 }
@@ -327,6 +333,9 @@ NOTICES = {
     ("node", "BIOS"): "Version et date : c'est la première chose qu'on demande devant un problème matériel.",
     ("cpu", "Name"): "Le modèle tel que la machine le nomme, sans les (R) et (TM).",
     ("cpu", "Boost_MHz"): "Fréquence maximale sur un cœur.",
+    ("ipam", "Usage"): "Pourquoi la machine est présente dans ce VLAN : « administration », « patte DMZ du pare-feu »…",
+    ("interface", "Usage"): "Pourquoi la machine est présente dans ce VLAN : « administration », « patte DMZ du pare-feu »…",
+    ("dns", "Application"): "Le service que ce nom rend accessible. Se saisit aussi depuis la fiche de l'application.",
     ("composant", "Speed_Mbps"): "En Mbit/s : 2500 pour 2,5 Gb/s, 10000 pour 10 Gb/s.",
     ("composant", "Capacity_Gb"): "En Go décimaux, ceux de l'étiquette : un disque de 1 To vaut 1000.",
     ("composant", "Assigned_to"): "La VM qui reçoit ce périphérique en passthrough, s'il y en a une.",
@@ -351,7 +360,7 @@ NOTICES_CREATION = {
     ("composant", "Category"): "GPU ou Accelerator : une ligne par unité. Un Mac Mini en a deux, son GPU et son Neural Engine.",
 }
 
-LIENS = {"lien:node": "node", "lien:application": "application", "lien1:node": "node",
+LIENS = {"lien:node": "node", "lien:dns": "dns", "lien:application": "application", "lien1:node": "node",
          "lien1:cpu": "cpu", "lien1:ipam": "ipam"}
 
 # Liens dont la cible se choisit parmi les lignes de l'objet lui-même, pas dans toute la
@@ -814,6 +823,26 @@ def champ_stacks(snap, app):
     }
 
 
+def champ_dns(snap, app):
+    """Descripteur prêt pour le sélecteur : tous les noms DNS, ceux de l'application cochés.
+    Le lien est porté par l'enregistrement ; il se saisit des deux côtés."""
+    retenus = sorted(d.id for d in app.dns)
+    return {
+        "champ": "dns",
+        "widget": "lien:dns",
+        "libelle": "Noms DNS",
+        "notice": None,
+        "valeur": retenus,
+        "options": [],
+        "cibles": [Cible(d.id, f"{d.name} · {d.sel('Type')} → {d.get('Target')}")
+                   for d in snap.dns if not d.perdu or d.id in retenus],
+    }
+
+
+# Champs du formulaire d'une application qui s'écrivent sur d'autres lignes.
+HORS_LIGNE = {"application": ("stack", "dns")}
+
+
 class Redacteur:
     """Applique une saisie à l'inventaire. `acteur` nomme l'auteur au journal :
     `interface`, `api:<jeton>` ou `mcp:<jeton>`.
@@ -954,6 +983,44 @@ class Redacteur:
                     else sorted(set(actuel) - {app.id})
                 self._poser_rattachement(conteneur, nouveau, acteur)
                 ecrits += 1
+        return ecrits
+
+    def rattacher_dns(self, snap, app, donnees, acteur="interface"):
+        """Depuis l'application : coche les noms DNS qui y mènent. Un nom décoché perd cette
+        application, pas les autres. Renvoie le nombre d'enregistrements écrits."""
+        if "dns" not in set(donnees.getlist("soumis")):
+            raise EcritureRefusee("Formulaire incomplet.")
+        choisis = set(_valider(snap, "application", "dns", "lien:dns", None,
+                               donnees.getlist("champ.dns")))
+        ecrits = 0
+        for d in snap.dns:
+            actuel = _actuel(d, "Application", "lien:application")
+            if (app.id in actuel) == (d.id in choisis):
+                continue
+            nouveau = sorted(set(actuel) ^ {app.id})
+            self._ecrire("dns", d.id, {"Application": nouveau}, acteur)
+            logger.info("rattachement dns#%s %s -> %r", d.id, d.name, nouveau)
+            ecrits += 1
+        return ecrits
+
+    # -- usage des interfaces ------------------------------------------------
+    def definir_usages(self, snap, node, donnees, acteur="interface"):
+        """Depuis la machine : l'usage de chacune de ses pattes, d'un seul envoi (champs
+        `usage.<type>.<id>`). Seules celles de cette machine sont acceptées."""
+        pattes = {f"usage.{p['objet'].kind}.{p['objet'].id}": p["objet"] for p in node.pattes}
+        recus = {clef: donnees.get(clef) for clef in donnees if clef.startswith("usage.")}
+        if set(recus) - set(pattes):
+            raise EcritureRefusee("Les interfaces de cette machine ont changé depuis l'ouverture "
+                                  "du formulaire. Recharger la fiche.")
+        valeurs = {clef: _valider(snap, pattes[clef].kind, "Usage", "texte", brut, [])
+                   for clef, brut in recus.items()}
+        ecrits = 0
+        for clef, valeur in valeurs.items():
+            objet = pattes[clef]
+            if valeur == _actuel(objet, "Usage", "texte"):
+                continue
+            self._ecrire(objet.kind, objet.id, {"Usage": valeur}, acteur)
+            ecrits += 1
         return ecrits
 
     # -- modification --------------------------------------------------------

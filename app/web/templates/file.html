@@ -10,6 +10,17 @@
 
   <section class="bloc">
     <h2><span class="compte">{{ queue.count }} {{ queue.unit }}</span> — {{ queue.hint }}
+      {% if queue.key == 'multi-vlan' %}
+      {% call m.aide("Plusieurs VLAN sur une machine") %}
+        <p>Une machine qui a un pied dans deux VLAN peut relayer le trafic de l'un à l'autre
+          sans passer par le pare-feu.</p>
+        <p><b>Sortir de la file</b><br>Saisir l'usage de chaque interface sur la fiche de la
+          machine. Une interface ajoutée ensuite la fait revenir.</p>
+        <p><b>Non étiqueté</b><br>Une carte sans VLAN déclaré et sans adresse connue peut
+          recevoir tous les VLAN de son pont : elle compte à part.</p>
+        <p><b>Hors Proxmox</b><br>Seules les adresses saisies sont connues.</p>
+      {% endcall %}
+      {% endif %}
       {% if queue.key == 'no-backup' %}
       {% call m.aide("Périmètre du calcul") %}
         <p>La sauvegarde n'est calculée que pour les machines virtuelles et conteneurs LXC,
@@ -21,7 +32,8 @@
       {% endcall %}
       {% endif %}
     </h2>
-    {{ l.liste(queue.objets) }}
+    {% if queue.key == 'multi-vlan' and queue.objets %}{{ l.table_multi_vlan(queue.objets) }}
+    {% else %}{{ l.liste(queue.objets) }}{% endif %}
   </section>
 </div>
 {% endblock %}

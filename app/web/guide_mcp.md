@@ -21,6 +21,7 @@ serveur et les routes de l'API font exactement la même chose.
 | `cpu`         | un **modèle** de processeur (référentiel)      | `Name`        | amorcé par Proxmox, puis à la main |
 | `composant`   | carte PCIe, disque, périphérique USB           | `UID`         | Proxmox, ou à la main (`Source = Manual`) |
 | `dns`         | un enregistrement DNS local (A, AAAA, CNAME)   | `UID`         | Pi-hole uniquement |
+| `interface`   | une carte réseau d'une machine Proxmox         | `UID`         | Proxmox uniquement |
 
 Une **stack** n'est pas une table : c'est le regroupement des conteneurs d'un même projet
 Docker Compose sur un même hôte. Sa clé est `hôte/nom` (ex. `docker-01/tinycmdb`).
@@ -30,7 +31,8 @@ Liens principaux :
 - un conteneur a un hôte (nœud), une image, une stack, et des applications ;
 - une application regroupe des conteneurs — donc des stacks — et éventuellement des
   nœuds directs (une VM qui rend un service sans Docker) ;
-- une adresse appartient à un VLAN et pointe vers un nœud ;
+- une adresse appartient à un VLAN et pointe vers un nœud ; un nœud peut en avoir plusieurs ;
+- un nom DNS mène à une adresse, donc à un nœud ; il sert des applications (lien saisi) ;
 - un hôte Docker (rôle `Docker`) est interrogé par le collecteur sur son socket-proxy, à
   l'adresse `Docker_IP` — l'une de *ses* adresses, rendue dans `liens.adresse_docker`. Vide,
   c'est sa seule adresse s'il n'en a qu'une, sinon son nom. `Docker_IP` ne s'écrit que sur
@@ -44,10 +46,16 @@ Liens principaux :
 
 Relevés sur Pi-hole, une ligne par couple nom + valeur (`Target` : l'adresse, ou le nom visé
 par un CNAME). `lire` et `contexte` rendent ce qui s'en déduit : `adresses_finales` (au bout
-des alias), les adresses IPAM, les machines, les applications. Une application est reliée
-d'elle-même quand son `URL` ou `URL 2` porte le nom ; sinon, pose `Application` sur
-l'enregistrement. Derrière un reverse proxy, l'adresse mène au proxy : c'est l'application
-qui dit le vrai service.
+des alias), les adresses IPAM, les machines. Le lien avec une application est toujours
+**saisi**, jamais déduit d'une URL : pose `Application` sur l'enregistrement (la liste est
+remplacée, reprends les liens à garder). Derrière un reverse proxy, l'adresse mène au proxy :
+c'est l'application qui dit le vrai service. Un enregistrement A peut ne nommer qu'une
+machine : sans application, il n'est pas en défaut.
+
+`Hostname` et `FQDN` d'une adresse viennent de ses enregistrements A et AAAA, séparés par des
+virgules s'il y en a plusieurs. `Hostname` est le nom sans le domaine local, `FQDN` le nom
+complet ; un nom d'un autre domaine reste entier. Vides : aucun enregistrement ne mène à cette
+adresse. Le nom d'un nœud, lui, est celui de l'hyperviseur : il peut différer.
 
 `constats` liste ce qui cloche, avec les mêmes clés que les files de `a_traiter` :
 - `dns-ip-inconnue` : adresse absente de l'IPAM — machine disparue, **ou** équipement jamais
@@ -57,10 +65,28 @@ qui dit le vrai service.
   (à 24 h près),
   cherchée entre `Observed_since` et `Last_check` ; ces champs vides, l'usage n'a pas été
   mesuré. Une supervision qui interroge un nom le fait paraître utilisé ;
-- `dns-sans-lien` : ni application, ni machine de ce nom, ni cible d'un alias.
+- `dns-sans-application` : CNAME lié à aucune application.
 
-La file `apps-sans-dns` fait l'inverse : des applications dont l'URL n'a pas de DNS local.
+Files voisines de `a_traiter` : `apps-sans-dns` (application sans nom DNS lié, ni machine
+liée directement qui ait une adresse), `ip-sans-dns` (adresse sans enregistrement A),
+`ip-sans-noeud` (adresse sans machine). Ces deux dernières ignorent passerelles, VIP,
+broadcast, plages DHCP et adresses libres.
 La CMDB ne modifie pas Pi-hole : propose la correction, elle se fait là-bas.
+
+## Les interfaces réseau
+
+`lire` et `contexte` rendent sur un nœud `interfaces` (VLAN, MAC, adresses, noms, `usage`),
+`vlans` et `multi_vlan`. Une machine présente dans plusieurs VLAN peut contourner le
+pare-feu : la file `multi-vlan` la retient tant qu'une de ses interfaces n'a pas d'`Usage`
+(« administration », « patte DMZ du pare-feu »). N'invente pas un usage pour vider la file.
+
+- Écris `Usage` sur l'objet que désignent `type` et `id` de l'entrée : l'`interface` relevée,
+  ou l'`ip` quand aucune interface ne la porte (machine hors Proxmox).
+- `Tag` est le VLAN déclaré dans Proxmox, `Bridge` le pont, `Device` le nom dans le système.
+- VLAN « non étiqueté (vmbr0) » : carte sans VLAN déclaré ni adresse connue. Elle peut
+  recevoir tous les VLAN du pont, et compte à part.
+- Un tunnel (`wg0`) apparaît sans VLAN et n'entre pas dans l'IPAM. Les réseaux internes de
+  Docker sont ignorés. D'un hyperviseur, seules les interfaces avec adresse sont relevées.
 
 ## Les CVE
 
@@ -150,7 +176,7 @@ Chaque champ a une provenance, rendue par `lire` dans `provenance` :
 - **auto** — réécrit par le collecteur à chaque passage. Le modifier ne servirait à rien :
   c'est donc refusé.
 - **enrichi** — recalculé par le collecteur même sur une ligne saisie à la main (VLAN,
-  constructeur, nom DNS d'une adresse manuelle). Refusé aussi.
+  constructeur, noms d'une adresse manuelle). Refusé aussi.
 - **manuel** — à toi, le collecteur n'y touche jamais. Seuls ces champs s'écrivent.
 
 `lire` renvoie aussi `modifiables` : la liste exacte des champs que tu peux écrire sur
@@ -220,12 +246,12 @@ l'administration de la console, pas par l'API. Ne devine pas un libellé, lis `s
 
 - **Supprimer** une ligne : réservé à l'interface, avec confirmation humaine.
 - **Écrire un champ auto ou enrichi** : il serait écrasé au passage suivant.
-- **Créer un conteneur, une image ou un DNS** : ce sont des faits de Docker et de Pi-hole,
-  le collecteur seul les connaît.
+- **Créer un conteneur, une image, un DNS ou une interface** : ce sont des faits de Docker,
+  Pi-hole et Proxmox, le collecteur seul les connaît.
 - **Chercher sur Internet à la place de la CMDB** : ce n'est pas interdit, mais ce que tu
   trouves (les caractéristiques d'un modèle, par exemple) a sa place dans le référentiel
   — propose de l'y écrire, pour que la question ne se repose pas.
-- **Créer une option ou un champ, régler Pi-hole** : c'est l'administration de la console.
+- **Créer une option ou un champ, régler Pi-hole ou le domaine** : c'est l'administration de la console.
 
 Toute écriture est journalisée sous le nom de ton jeton (`mcp:<nom>`).
 

@@ -21,7 +21,10 @@ ones the collector will never rewrite.
 - **Links everything**: hypervisor → guest → container → image → CVE, plus IP addresses,
   VLANs, DNS names and your own applications.
 - **Shows the gaps**: containers without a stack, stacks without an application, nodes
-  without an IP address, guests without a backup.
+  without an IP address, IP addresses without a machine or a hostname, guests without a
+  backup.
+- **Flags machines in several VLANs**, which can bypass your firewall, until you state what
+  each network interface is for.
 - **Keeps an IPAM**, with an occupancy grid for each /24.
 - **Audits your local DNS** (Pi-hole v6): names pointing to unknown addresses, broken
   aliases, names nobody uses.

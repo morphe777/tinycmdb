@@ -10,13 +10,13 @@ import socket
 
 import requests
 
-from . import materiel
+from . import materiel, reseau
 
 logger = logging.getLogger("cmdb.proxmox")
 
 # Privilège manquant le plus probable, par appel : dit dans l'avertissement plutôt que
 # laissé à deviner devant un 403.
-_DROITS = {"pci": "Sys.Audit (Sys.Modify sur les versions de Proxmox antérieures à 8)",
+_DROITS = {"network": "Sys.Audit", "pci": "Sys.Audit (Sys.Modify sur les versions de Proxmox antérieures à 8)",
            "disks": "Sys.Audit", "usb": "Sys.Audit", "status": "Sys.Audit",
            "mapping": "Mapping.Audit"}
 
@@ -24,7 +24,8 @@ _GUEST_TYPE_MAP = {"qemu": "VM", "lxc": "LXC"}
 
 
 def collect(cfg):
-    """Renvoie une liste de dicts : {"name", "type", "parent_name", "fields", "ip", "mac"}.
+    """Renvoie une liste de dicts : {"name", "type", "parent_name", "fields", "adresses",
+    "interfaces"}.
 
     Un hyperviseur porte en plus `cpu` (de quoi amorcer sa ligne du référentiel des
     processeurs), `components` et `hardware_ok` (voir `_collect_hardware`).
@@ -35,8 +36,9 @@ def collect(cfg):
     champs, l'objectif étant justement d'avoir une vue automatique de l'OS/agent/couverture
     backup en place — pas quelque chose que l'utilisateur va saisir à la main).
 
-    `ip`/`mac` ne sont pas des champs Node (pas de colonne pour ça) : ce sont des données
-    de passage pour que main.py alimente la table IPAM séparément.
+    `adresses` et `interfaces` ne sont pas des champs Node : ce sont des données de passage
+    pour que main.py alimente les tables IPAM et Interface. `interfaces` vaut None quand
+    Proxmox n'a pas répondu : inconnues, et non disparues.
     """
     session = requests.Session()
     session.headers.update({"Authorization": f"PVEAPIToken={cfg.PROXMOX_TOKEN}"})
@@ -94,6 +96,9 @@ def collect(cfg):
             cpu = materiel.amorce_cpu(cpuinfo, noyau.get("machine") or (
                 "x86_64" if arch == "amd64" else None))
             hotes[hv["node"]] = {"arch": arch, "niveau": niveau}
+        reseaux = _get(session, cfg, f"nodes/{hv['node']}/network", "network") \
+            if hv.get("status") == "online" else None
+        interfaces = reseau.interfaces_hote(hv["node"], reseaux) if reseaux is not None else None
         nodes.append({
             "name": hv["node"],
             "type": "Physical",
@@ -101,10 +106,8 @@ def collect(cfg):
             "fields": fields,
             "cpu": cpu,
             "online": hv.get("status") == "online",
-            "ip": None,
-            "mac": None,
-            "fqdn_hint": None,
-            "ip_type": None,
+            "adresses": _adresses(interfaces),
+            "interfaces": interfaces,
         })
 
     for g in guests:
@@ -150,24 +153,26 @@ def collect(cfg):
             fields["Backup"] = is_backed_up
 
         name = g.get("name") or f"vmid-{vmid}"
-        fqdn = None
-        if not probe.get("ip"):
+        interfaces = probe["interfaces"]
+        adresses = _adresses(interfaces)
+        if not any(a["declaree"] for a in adresses):
             # repli : la plupart du temps le nom Proxmox == le nom DNS. Moins fiable qu'une
             # lecture directe (LXC interfaces / Guest Agent), donc utilisé en dernier recours.
-            dns_ip, fqdn = _resolve_dns(name, cfg.DNS_SUFFIX)
+            dns_ip = _resolve_dns(name, cfg.DNS_SUFFIX)
             if dns_ip:
-                probe["ip"] = dns_ip
-                logger.debug("%s : IP trouvée par repli DNS (%s)", name, fqdn)
+                premiere = (interfaces or [{}])[0]
+                adresses.append({"ip": dns_ip, "mac": premiere.get("mac"), "declaree": True,
+                                 "observee": False,
+                                 "ip_type": premiere.get("ip_type") if guest_type == "LXC" else None})
+                logger.debug("%s : IP trouvée par repli DNS (%s)", name, dns_ip)
 
         nodes.append({
             "name": name,
             "type": guest_type,
             "parent_name": node,
             "fields": fields,
-            "ip": probe.get("ip"),
-            "mac": probe.get("mac"),
-            "fqdn_hint": fqdn,
-            "ip_type": probe.get("ip_type"),
+            "adresses": adresses,
+            "interfaces": interfaces,
             "parent": node,
             "running": status == "running",
             "passthrough": materiel.passthrough(config) if guest_type == "VM" else None,
@@ -327,58 +332,60 @@ def _is_backed_up(vmid, coverage):
 
 
 def _probe_lxc(session, cfg, node, vmid):
-    """IP/MAC en live via /lxc/{vmid}/interfaces (marche même en DHCP, pas d'agent requis) ;
-    OS via `ostype`, un champ de config Proxmox natif, toujours disponible. `ip_type` vient
-    de la déclaration `net0` elle-même : ip=<CIDR> -> static, ip=dhcp -> dhcp-reservation
+    """Interfaces en live via /lxc/{vmid}/interfaces (marche même en DHCP, pas d'agent requis) ;
+    OS via `ostype`, un champ de config Proxmox natif, toujours disponible. Le type d'adresse
+    vient de la déclaration de chaque carte : ip=<CIDR> -> static, ip=dhcp -> dhcp-reservation
     (convention de l'infra : le DHCP y est toujours une réservation par MAC, jamais un pool)."""
-    result = {"os": None, "ip": None, "mac": None, "ip_type": None, "config": None}
+    result = {"os": None, "config": None, "interfaces": None}
 
     try:
         resp = session.get(f"{cfg.PROXMOX_URL}/api2/json/nodes/{node}/lxc/{vmid}/config", timeout=10)
         resp.raise_for_status()
-        cfg_data = resp.json().get("data", {})
-        result["config"] = cfg_data
-        result["os"] = cfg_data.get("ostype")
-        result["ip_type"] = _net0_ip_type(cfg_data.get("net0"))
+        result["config"] = resp.json().get("data", {}) or {}
+        result["os"] = result["config"].get("ostype")
     except requests.RequestException:
         logger.debug("Config LXC indisponible pour vmid %s", vmid)
 
+    vues = None
     try:
         resp = session.get(f"{cfg.PROXMOX_URL}/api2/json/nodes/{node}/lxc/{vmid}/interfaces", timeout=10)
         resp.raise_for_status()
-        for iface in resp.json().get("data", []):
-            if iface.get("name") == "lo":
-                continue
-            ip = _first_ipv4(iface.get("ip-addresses"))
-            if ip:
-                result["ip"] = ip
-                result["mac"] = iface.get("hardware-address")
-                break
+        # Un LXC éteint répond parfois 200 sans rien : ce n'est pas « aucune adresse ».
+        vues = resp.json().get("data") or None
     except requests.RequestException:
         logger.debug("Interfaces LXC indisponibles pour vmid %s", vmid)
 
+    if result["config"] is not None:
+        result["interfaces"] = reseau.interfaces(vmid, result["config"], vues)
     return result
 
 
 def _probe_vm(session, cfg, node, vmid, running):
-    """MAC toujours dispo (config, pas d'agent). OS et IP nécessitent le QEMU Guest Agent,
-    et seulement si la VM tourne — sinon l'appel échoue de toute façon, ce qui ne dirait
+    """Cartes et MAC toujours dispo (config, pas d'agent). OS et IP nécessitent le QEMU Guest
+    Agent, et seulement si la VM tourne — sinon l'appel échoue de toute façon, ce qui ne dirait
     rien sur la présence réelle de l'agent (`guest_agent` resterait donc inconnu, pas False).
     """
-    result = {"os": None, "ip": None, "mac": None, "guest_agent": None, "ip_type": None,
-              "config": None}
+    result = {"os": None, "guest_agent": None, "config": None, "interfaces": None}
 
     try:
         resp = session.get(f"{cfg.PROXMOX_URL}/api2/json/nodes/{node}/qemu/{vmid}/config", timeout=10)
         resp.raise_for_status()
         result["config"] = resp.json().get("data", {}) or {}
-        result["mac"] = _parse_net0_mac(result["config"].get("net0"))
     except requests.RequestException:
         logger.debug("Config VM indisponible pour vmid %s", vmid)
 
-    if not running:
-        return result
+    vues = _agent(session, cfg, node, vmid, result) if running else None
+    if result["config"] is not None:
+        # Proxmox ne déclare jamais l'IP d'une VM (contrairement à une carte LXC) : on ne
+        # sait que ce que l'agent rapporte à l'instant T, jamais si c'est "static" côté
+        # invité. Convention de l'infra : toujours une réservation DHCP par MAC.
+        result["interfaces"] = reseau.interfaces(vmid, result["config"], vues,
+                                                 type_par_defaut="DHCP-reservation")
+    return result
 
+
+def _agent(session, cfg, node, vmid, result):
+    """Pose OS et présence de l'agent dans `result` ; renvoie ses interfaces, ou None."""
     try:
         resp = session.get(
             f"{cfg.PROXMOX_URL}/api2/json/nodes/{node}/qemu/{vmid}/agent/get-osinfo", timeout=10
@@ -389,74 +396,34 @@ def _probe_vm(session, cfg, node, vmid, running):
         result["guest_agent"] = True
     except requests.RequestException:
         result["guest_agent"] = False
-        return result
+        return None
 
     try:
         resp = session.get(
             f"{cfg.PROXMOX_URL}/api2/json/nodes/{node}/qemu/{vmid}/agent/network-get-interfaces", timeout=10
         )
         resp.raise_for_status()
-        for iface in resp.json().get("data", {}).get("result", []):
-            if iface.get("name") in ("lo", "lo0"):
-                continue
-            ip = _first_ipv4(iface.get("ip-addresses"))
-            if ip:
-                result["ip"] = ip
-                # Proxmox ne déclare jamais l'IP d'une VM (contrairement au net0 LXC) : on ne
-                # sait que ce que l'agent rapporte à l'instant T, jamais si c'est "static" côté
-                # invité. Convention de l'infra : toujours une réservation DHCP par MAC.
-                result["ip_type"] = "DHCP-reservation"
-                break
+        return resp.json().get("data", {}).get("result") or None
     except requests.RequestException:
         logger.debug("network-get-interfaces indisponible pour vmid %s", vmid)
-
-    return result
+        return None
 
 
 def _resolve_dns(name, dns_suffix):
     """Repli quand rien n'a été trouvé côté Proxmox : le nom Proxmox est souvent identique
     au nom DNS. Moins fiable qu'une lecture directe (pas de garantie que ce soit la même
-    machine), donc seulement utilisé en dernier recours. Renvoie (ip, fqdn) ou (None, None)."""
-    fqdn = f"{name}{dns_suffix}"
+    machine), donc seulement utilisé en dernier recours. Renvoie l'adresse, ou None."""
     try:
-        return socket.gethostbyname(fqdn), fqdn
+        return socket.gethostbyname(f"{name}{dns_suffix}")
     except OSError:
-        return None, None
-
-
-def _net0_ip_type(net0):
-    """LXC uniquement : net0 déclare explicitement ip=dhcp ou ip=<CIDR>."""
-    if not net0:
         return None
-    for part in net0.split(","):
-        if part.startswith("ip="):
-            return "DHCP-reservation" if part[3:] == "dhcp" else "Static"
-    return None
 
 
-def _first_ipv4(ip_addresses):
-    """Première IPv4 non link-local d'une liste renvoyée par Proxmox. Convention différente
-    selon l'endpoint : "inet" pour /lxc/{vmid}/interfaces, "ipv4" pour le Guest Agent QEMU
-    (network-get-interfaces) — les deux doivent être acceptés."""
-    for entry in ip_addresses or []:
-        if entry.get("ip-address-type") not in ("inet", "ipv4"):
-            continue
-        ip = entry.get("ip-address")
-        if ip and not ip.startswith("169.254."):
-            return ip
-    return None
-
-
-def _parse_net0_mac(net0):
-    if not net0:
-        return None
-    for part in net0.split(","):
-        if "=" not in part:
-            continue
-        key, value = part.split("=", 1)
-        if key in ("virtio", "e1000", "vmxnet3", "rtl8139"):
-            return value.split(",")[0]
-    return None
+def _adresses(interfaces):
+    """Les adresses des interfaces d'une machine, pour l'IPAM."""
+    return [{"ip": ip, "mac": i["mac"], "ip_type": i["ip_type"], "declaree": i["declaree"],
+             "observee": True}
+            for i in interfaces or [] for ip in i["adresses"] or []]
 
 
 def _bytes_to_gb(value):
