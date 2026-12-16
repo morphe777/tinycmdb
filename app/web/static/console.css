@@ -504,6 +504,7 @@ h1 .appicon { width: 30px; height: 30px; border-radius: 12px; font-size: 15px; m
   border-color: var(--auto); color: var(--auto); background: var(--auto-doux);
 }
 .aide-panneau {
+  white-space: normal;  /* dans un intitulé de ligne, la bulle héritait de son « nowrap » */
   position: absolute; z-index: 30; right: 0; top: 24px; width: min(420px, 80vw);
   background: var(--surface); border: 1px solid var(--trait-fort); border-radius: 12px;
   padding: 16px 18px; box-shadow: 0 4px 24px -6px rgba(0, 0, 0, .28);
@@ -1271,7 +1272,9 @@ a.case-libre:hover {
 .actions-ligne .geste-repli > summary, .actions-ligne .bouton-inerte { min-width: 112px; }
 /* Largeurs fixes : chaque liste est un tableau à part, et sans elles les colonnes
    tombaient à un endroit différent d'une carte à la suivante. Le libellé prend le reste. */
-.tbl-options, .tbl-champs { table-layout: fixed; }
+/* `min-width` : sur un écran étroit, les colonnes fixes prenaient toute la place et le
+   libellé, qui prend le reste, tombait à rien. Le tableau défile plutôt dans sa carte. */
+.tbl-options, .tbl-champs { table-layout: fixed; min-width: 940px; }
 .tbl-options th:nth-child(1), .tbl-champs th:nth-child(1) { width: 94px; }
 .tbl-options th:nth-child(3) { width: 150px; }
 .tbl-options th:nth-child(4) { width: 160px; }
@@ -1287,7 +1290,17 @@ a.case-libre:hover {
 .tbl-admin .col-couleur select { width: 100%; }
 .tbl-jetons td:first-child { font-weight: 550; }
 
-.tbl td.ordre form { display: flex; gap: 4px; margin: 0; }
+/* Rangement d'une liste : le rang se lit en temps normal, la poignée prend sa place quand
+   on range. `touch-action` : sans lui, le doigt ferait défiler la page au lieu de glisser. */
+.ligne-form.rangement { margin-bottom: 14px; }
+.tbl-admin .rang { line-height: var(--h-ligne); color: var(--encre-3); font-variant-numeric: tabular-nums; }
+.tbl-admin .poignee { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.en-rangement .tbl-admin .rang { display: inline-block; min-width: 24px; }
+.en-rangement .tbl-admin td:not(.ordre) { opacity: .6; }
+.en-rangement .tbl-admin td.actions > * { visibility: hidden; }
+.en-rangement .tbl-admin tr.tenue { background: var(--surface-2); }
+.en-rangement .tbl-admin tr.tenue td { opacity: 1; }
+.en-rangement .tbl-admin tr.tenue .poignee { cursor: grabbing; border-color: var(--manuel); }
 .tbl td.ordre { width: 1%; white-space: nowrap; }
 .tbl .ligne-revoquee td { color: var(--encre-3); }
 .journal-valeur { max-width: 280px; overflow-wrap: anywhere; }

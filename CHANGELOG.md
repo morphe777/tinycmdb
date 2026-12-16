@@ -2,6 +2,26 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https://semver.org).
 
+## [0.13.0] - 2026-12-16
+
+### Added
+
+- Administration, Lists and Fields: an "arrange" mode to reorder rows by drag and drop (mouse, touch or
+  arrow keys), with an alphabetical sort. The whole order is saved at once.
+- Application record: link an application to machines (VM, LXC, physical server) while editing
+  it, as was already possible from the machine.
+- Sorting a table by a column is remembered by the browser, page by page. A third click on the
+  column restores the original order.
+
+### Removed
+
+- Administration, Lists and Fields: the up and down arrows, replaced by the "arrange" mode.
+
+### Fixed
+
+- Administration, Lists and Fields: labels were unreadable on narrow screens.
+- Help bubbles in the Links card of an application overflowed.
+
 ## [0.12.0] - 2026-12-16
 
 ### Added

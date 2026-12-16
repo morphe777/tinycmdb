@@ -44,6 +44,7 @@
 {# Le rattachement aux stacks s'affiche dans le cadre Liens, c'est donc la qu'il s'edite. #}
 {% set champ_stack = par_nom.get('stack') %}
 {% set champ_dns = par_nom.get('dns') if obj.kind == 'application' %}
+{% set champ_machine = par_nom.get('machine') if obj.kind == 'application' %}
 
 {% block contenu %}
 <div class="page">
@@ -135,7 +136,7 @@
            lien qui a sa place dans le cadre Liens, par exemple. En modification, ils
            rejoignent les autres : un champ qu'on peut saisir doit être à portée. #}
         {% if edition %}
-        {% for c in champs if c.champ not in noms_lignes and c.champ not in ('Name', 'stack') and c is not sameas champ_dns %}
+        {% for c in champs if c.champ not in noms_lignes and c.champ not in ('Name', 'stack') and c is not sameas champ_dns and c is not sameas champ_machine %}
         <tr class="ligne-champ origine-ligne-manuel"{% if c.portee %} data-portee="{{ c.portee }}"{% endif %}{% if c.si_role %} data-si-role="{{ c.si_role }}"{% endif %}>
           <th>{{ c.libelle }}</th>
           <td>{{ m.champ_cellule(c) }}</td>
@@ -248,6 +249,20 @@
           </tr>
           {% else %}
           {{ rel("Stacks", m.liens_stacks(obj.stacks) if obj.stacks) }}
+          {% endif %}
+          {# Pas de ligne en consultation : ces machines sont déjà dans « Où ça tourne ». #}
+          {% if edition and champ_machine %}
+          <tr class="ligne-champ">
+            <th>Machines
+              {% call m.aide("Machines de cette application") %}
+                <p>Pour ce qui tourne <b>sans conteneur</b> : directement sur une VM, un LXC ou
+                  un serveur physique. C'est le même lien que le champ Applications de la
+                  machine.</p>
+                <p>Inutile de cocher l'hôte d'une stack : il se déduit d'elle.</p>
+              {% endcall %}
+            </th>
+            <td>{{ m.champ_cellule(champ_machine) }}</td>
+          </tr>
           {% endif %}
           {% if edition and champ_dns %}
           <tr class="ligne-champ"><th>Noms DNS</th><td>{{ m.champ_cellule(champ_dns) }}</td></tr>

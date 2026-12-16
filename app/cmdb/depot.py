@@ -671,20 +671,20 @@ class Depot:
                 self._journaliser(conn, acteur, "option recolorée", o["tab"], None, valeur,
                                   o["champ"], o["couleur"], couleur)
 
-    def deplacer_option(self, ident, sens):
+    def _ordonner(self, conn, table, actuelles, idents):
+        """Range toute une liste d'un coup, dans l'ordre reçu. Elle doit être complète : si
+        une ligne a été ajoutée ou supprimée depuis l'affichage, on refuse plutôt que de
+        deviner où la placer."""
+        if not actuelles or len(idents) != len(actuelles) or set(idents) != actuelles:
+            raise ErreurDonnee("La liste a changé entre-temps : l'ordre n'a pas été "
+                               "enregistré. Le rangement est à refaire.")
+        conn.executemany(f"UPDATE {table} SET ordre = ? WHERE id = ?",
+                         [(n + 1, i) for n, i in enumerate(idents)])
+
+    def ordonner_options(self, kind, nom, idents):
         with self.transaction() as conn:
-            o = self.option(ident)
-            if o is None:
-                raise ErreurDonnee("Option introuvable.")
-            freres = [r["id"] for r in conn.execute(
-                "SELECT id FROM option WHERE tab = ? AND champ = ? ORDER BY ordre, lower(valeur)",
-                (o["tab"], o["champ"]))]
-            i = freres.index(ident)
-            j = i - 1 if sens < 0 else i + 1
-            if 0 <= j < len(freres):
-                freres[i], freres[j] = freres[j], freres[i]
-            conn.executemany("UPDATE option SET ordre = ? WHERE id = ?",
-                             [(n + 1, f) for n, f in enumerate(freres)])
+            self._ordonner(conn, "option", {r["id"] for r in conn.execute(
+                "SELECT id FROM option WHERE tab = ? AND champ = ?", (kind, nom))}, idents)
 
     def supprimer_option(self, ident, remplacement, acteur):
         """Supprime une option. Si elle est employée, `remplacement` (une autre option du
@@ -784,19 +784,10 @@ class Depot:
                 self._journaliser(conn, acteur, "champ renommé", p["tab"], None, nom, nom,
                                   p["nom"], nom)
 
-    def deplacer_champ(self, ident, sens):
+    def ordonner_champs(self, kind, idents):
         with self.transaction() as conn:
-            p = conn.execute("SELECT * FROM champ_perso WHERE id = ?", (ident,)).fetchone()
-            if p is None:
-                raise ErreurDonnee("Champ introuvable.")
-            freres = [r["id"] for r in conn.execute(
-                "SELECT id FROM champ_perso WHERE tab = ? ORDER BY ordre, id", (p["tab"],))]
-            i = freres.index(ident)
-            j = i - 1 if sens < 0 else i + 1
-            if 0 <= j < len(freres):
-                freres[i], freres[j] = freres[j], freres[i]
-            conn.executemany("UPDATE champ_perso SET ordre = ? WHERE id = ?",
-                             [(n + 1, f) for n, f in enumerate(freres)])
+            self._ordonner(conn, "champ_perso", {r["id"] for r in conn.execute(
+                "SELECT id FROM champ_perso WHERE tab = ?", (kind,))}, idents)
 
     def supprimer_champ(self, ident, acteur):
         with self.transaction() as conn:

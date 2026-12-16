@@ -24,7 +24,8 @@
 <div class="intro-ligne">
   <p class="intro">Les options proposées dans les listes déroulantes, table par table. L'ordre
     ici est celui des formulaires, la couleur est celle des étiquettes dans toute la console.
-    L'aperçu suit la saisie, rien n'est écrit avant « Enregistrer ».</p>
+    « Ranger » permet de le changer en glissant les lignes. L'aperçu suit la saisie, rien
+    n'est écrit avant « Enregistrer ».</p>
   {% call m.aide("Options protégées") %}
     <p>Certaines options sont lues par le code de la CMDB :</p>
     <p><b>Source</b> Auto et Manual, les <b>types</b> VM et LXC, les <b>états</b> écrits par
@@ -44,22 +45,22 @@
 
 
 {% for g in groupes %}
-<section class="bloc">
+<section class="bloc" data-rangement>
   <h2>{{ g.champ }}
     <span class="compte">{{ 'plusieurs choix' if g.type == 'multi' else 'un choix' }}{{ ' · champ personnalisé' if g.perso }}</span>
   </h2>
+  {% if g.options|length > 1 %}
+  {{ m.rangement('/admin/listes/ordonner', {'table': g.tab, 'champ': g.champ}) }}
+  {% endif %}
   {% if g.options %}
   <div class="tbl-scroll"><table class="tbl tbl-admin tbl-options" data-sans-tri>
     <thead><tr><th>Ordre</th><th>Libellé</th><th>Couleur</th><th>Aperçu</th><th>Utilisation</th><th class="actions"></th></tr></thead>
     <tbody>
     {% for o in g.options %}
     {% set f = 'opt-' ~ o.id %}
-    <tr data-apercu>
+    <tr data-apercu data-ligne="{{ o.id }}">
       <td class="ordre">
-        <form method="post" action="/admin/listes/{{ o.id }}/deplacer">
-          <button class="bouton bouton-ligne bouton-carre" name="sens" value="haut" aria-label="Monter" {{ 'disabled' if loop.first }}>↑</button>
-          <button class="bouton bouton-ligne bouton-carre" name="sens" value="bas" aria-label="Descendre" {{ 'disabled' if loop.last }}>↓</button>
-        </form>
+        {{ m.poignee(loop.index, o.valeur) }}
       </td>
       <td class="col-libelle">
         <input type="text" name="valeur" value="{{ o.valeur }}" maxlength="80" required

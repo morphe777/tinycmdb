@@ -305,14 +305,14 @@ def _detail(request, kind, obj_id, edition=False, erreur=None, enregistres=0,
     if saisie is not None:
         for descr in champs:
             descr["valeur"] = saisie.get(descr["champ"], descr["valeur"])
-    # Le rattachement aux stacks et aux noms DNS n'est pas un champ de la ligne Application :
-    # il est porté par les conteneurs et les enregistrements. Il rejoint pourtant les autres dans le même formulaire — sans
+    # Le rattachement aux stacks, aux machines et aux noms DNS n'est pas un champ de la ligne
+    # Application : il est porté par les conteneurs, les nœuds et les enregistrements. Il rejoint pourtant les autres dans le même formulaire — sans
     # quoi la fiche aurait deux modes d'édition et deux boutons d'enregistrement, dont un
     # visible en lecture. Ce qui le distingue est une affaire d'écriture, pas d'écran.
     if kind == "application" and ecriture.rattachement_ouvert():
         champs = champs + [ecriture.champ_stacks(snap, obj)]
     if kind == "application":
-        champs = champs + [ecriture.champ_dns(snap, obj)]
+        champs = champs + [ecriture.champ_machines(snap, obj), ecriture.champ_dns(snap, obj)]
     return render(request, "fiche.html", snap, obj=obj, rows=rows,
                   origine_commune=origine_uniforme(rows),
                   champs=champs, edition=bool(edition and champs),
@@ -684,7 +684,7 @@ async def modifier(request: Request, prefixe: str, obj_id: int):
                        saisie=saisie, code=code)
 
     # Ces rattachements voyagent dans le même formulaire mais ne s'écrivent pas sur la même
-    # ligne : ils sont portés par les conteneurs et les enregistrements DNS. Ils partent donc
+    # ligne : ils sont portés par les conteneurs, les nœuds et les enregistrements DNS. Ils partent donc
     # d'abord, et sont déclarés à `appliquer` pour qu'elle ne les prenne pas pour des intrus.
     hors_ligne = ecriture.HORS_LIGNE.get(kind, ())
     soumis = set(donnees.getlist("soumis"))
@@ -694,6 +694,8 @@ async def modifier(request: Request, prefixe: str, obj_id: int):
             rattaches = redacteur.rattacher_application(snap, obj, donnees)
         if "dns" in hors_ligne and "dns" in soumis:
             ailleurs = redacteur.rattacher_dns(snap, obj, donnees)
+        if "machine" in hors_ligne and "machine" in soumis:
+            ailleurs += redacteur.rattacher_machines(snap, obj, donnees)
         if kind == "node":
             ailleurs = redacteur.definir_usages(snap, obj, donnees)
         changements = redacteur.appliquer(snap, obj, donnees, hors_ligne=hors_ligne)

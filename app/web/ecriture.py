@@ -839,8 +839,24 @@ def champ_dns(snap, app):
     }
 
 
+def champ_machines(snap, app):
+    """Descripteur prêt pour le sélecteur : tous les nœuds, ceux liés directement à
+    l'application cochés. C'est le champ `Application` du nœud, vu de l'autre côté — pour ce
+    qui tourne sans conteneur. L'hôte d'une stack n'est pas coché : il se déduit d'elle."""
+    return {
+        "champ": "machine",
+        "widget": "lien:node",
+        "libelle": "Machines",
+        "notice": None,
+        "valeur": sorted(n.id for n in app.vms),
+        "options": [],
+        "cibles": [Cible(n.id, f"{n.name} · {n.sel('Type') or '?'}")
+                   for n in cibles(snap, "node")],
+    }
+
+
 # Champs du formulaire d'une application qui s'écrivent sur d'autres lignes.
-HORS_LIGNE = {"application": ("stack", "dns")}
+HORS_LIGNE = {"application": ("stack", "machine", "dns")}
 
 
 class Redacteur:
@@ -985,23 +1001,32 @@ class Redacteur:
                 ecrits += 1
         return ecrits
 
-    def rattacher_dns(self, snap, app, donnees, acteur="interface"):
-        """Depuis l'application : coche les noms DNS qui y mènent. Un nom décoché perd cette
-        application, pas les autres. Renvoie le nombre d'enregistrements écrits."""
-        if "dns" not in set(donnees.getlist("soumis")):
+    def _cocher(self, snap, app, donnees, champ, kind, acteur):
+        """Depuis l'application : coche les lignes de `kind` dont le champ `Application` la
+        désigne. Une ligne décochée perd cette application, pas les autres. Renvoie le nombre
+        de lignes écrites."""
+        if champ not in set(donnees.getlist("soumis")):
             raise EcritureRefusee("Formulaire incomplet.")
-        choisis = set(_valider(snap, "application", "dns", "lien:dns", None,
-                               donnees.getlist("champ.dns")))
+        choisis = set(_valider(snap, "application", champ, f"lien:{kind}", None,
+                               donnees.getlist(f"champ.{champ}")))
         ecrits = 0
-        for d in snap.dns:
-            actuel = _actuel(d, "Application", "lien:application")
-            if (app.id in actuel) == (d.id in choisis):
+        for ligne in snap.by_kind[kind].values():
+            actuel = _actuel(ligne, "Application", "lien:application")
+            if (app.id in actuel) == (ligne.id in choisis):
                 continue
             nouveau = sorted(set(actuel) ^ {app.id})
-            self._ecrire("dns", d.id, {"Application": nouveau}, acteur)
-            logger.info("rattachement dns#%s %s -> %r", d.id, d.name, nouveau)
+            self._ecrire(kind, ligne.id, {"Application": nouveau}, acteur)
+            logger.info("rattachement %s#%s %s -> %r", kind, ligne.id, ligne.name, nouveau)
             ecrits += 1
         return ecrits
+
+    def rattacher_dns(self, snap, app, donnees, acteur="interface"):
+        """Depuis l'application : coche les noms DNS qui y mènent."""
+        return self._cocher(snap, app, donnees, "dns", "dns", acteur)
+
+    def rattacher_machines(self, snap, app, donnees, acteur="interface"):
+        """Depuis l'application : coche les machines où elle tourne sans conteneur."""
+        return self._cocher(snap, app, donnees, "machine", "node", acteur)
 
     # -- usage des interfaces ------------------------------------------------
     def definir_usages(self, snap, node, donnees, acteur="interface"):

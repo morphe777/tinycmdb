@@ -470,6 +470,29 @@
 {%- endmacro %}
 
 
+{#
+  Mode « Ranger » d'un tableau dont l'ordre est une saisie : la barre d'outils, et la case
+  de chaque ligne. Masqués tant que le script n'a pas pris la main : sans lui, rien ne se
+  glisse. La section porte `data-rangement`, chaque ligne `data-ligne` (son identifiant).
+#}
+{% macro rangement(action, caches) -%}
+<form method="post" action="{{ action }}" class="ligne-form rangement" data-rangement-outils hidden>
+  {% for nom, valeur in caches.items() %}<input type="hidden" name="{{ nom }}" value="{{ valeur }}">{% endfor %}
+  <input type="hidden" name="ordre" value="">
+  <button type="button" class="bouton" data-ranger>Ranger</button>
+  <button type="button" class="bouton" data-ranger-alpha hidden>Trier A → Z</button>
+  <button type="submit" class="bouton bouton-primaire" data-ranger-valider hidden>Enregistrer l'ordre</button>
+  <button type="button" class="bouton" data-ranger-annuler hidden>Annuler</button>
+</form>
+{%- endmacro %}
+
+{% macro poignee(rang, libelle) -%}
+<span class="rang">{{ rang }}</span>
+<button type="button" class="bouton bouton-ligne bouton-carre poignee" hidden
+        aria-label="Déplacer {{ libelle }} : glisser, ou flèches haut et bas">⠿</button>
+{%- endmacro %}
+
+
 {% macro rattachement_rendu(n) -%}
 {%- if n > 0 %}
 <p class="bandeau bandeau-ok">{{ n }} conteneur{{ 's' if n > 1 }} rattaché{{ 's' if n > 1 }}.</p>

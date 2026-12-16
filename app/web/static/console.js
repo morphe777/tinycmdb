@@ -279,6 +279,134 @@
   });
 })();
 
+// ---------------------------------------------------------------- rangement d'une liste
+// Administration -> Listes et Champs : « Ranger » ouvre un mode où les lignes se glissent par leur
+// poignée, et un seul envoi écrit l'ordre entier. Événements de pointeur et non
+// glisser-déposer HTML5 : celui-ci ne répond pas au doigt sur iPhone et iPad.
+(function () {
+  var comparateur = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
+
+  document.querySelectorAll("[data-rangement]").forEach(function (bloc) {
+    var outils = bloc.querySelector("[data-rangement-outils]");
+    if (!outils) { return; }
+    var corps = bloc.querySelector("table.tbl-admin").tBodies[0];
+    var ajout = bloc.querySelector("form.ajout");
+    var ranger = outils.querySelector("[data-ranger]");
+    var boutonsMode = outils.querySelectorAll(
+      "[data-ranger-alpha], [data-ranger-valider], [data-ranger-annuler]");
+    var depart = [];
+    var actif = false;
+
+    function lignes() { return Array.prototype.slice.call(corps.rows); }
+
+    function numeroter() {
+      lignes().forEach(function (l, i) { l.querySelector(".rang").textContent = i + 1; });
+    }
+
+    function poser(ordre) {
+      ordre.forEach(function (l) { corps.appendChild(l); });
+      numeroter();
+    }
+
+    function basculer(etat) {
+      actif = etat;
+      bloc.classList.toggle("en-rangement", etat);
+      ranger.hidden = etat;
+      boutonsMode.forEach(function (b) { b.hidden = !etat; });
+      if (ajout) { ajout.hidden = etat; }
+      lignes().forEach(function (l) {
+        l.querySelector(".poignee").hidden = !etat;
+        // Le reste de la ligne est neutralisé : une saisie faite ici serait perdue à l'envoi
+        // de l'ordre, qui recharge la page.
+        Array.prototype.forEach.call(l.cells, function (c) {
+          if (!c.classList.contains("ordre")) { c.inert = etat; }
+        });
+      });
+    }
+
+    function annuler() {
+      poser(depart);
+      basculer(false);
+      ranger.focus();
+    }
+
+    // C'est la voisine qui passe de l'autre côté, jamais la ligne tenue : retirer celle-ci
+    // du document, même un instant, lui ferait perdre le pointeur et le focus.
+    function monter(ligne) {
+      var voisine = ligne.previousElementSibling;
+      if (voisine) { corps.insertBefore(voisine, ligne.nextElementSibling); }
+      return !!voisine;
+    }
+    function descendre(ligne) {
+      var voisine = ligne.nextElementSibling;
+      if (voisine) { corps.insertBefore(voisine, ligne); }
+      return !!voisine;
+    }
+    function milieu(ligne) {
+      var r = ligne.getBoundingClientRect();
+      return r.top + r.height / 2;
+    }
+
+    ranger.addEventListener("click", function () {
+      depart = lignes();
+      basculer(true);
+      depart[0].querySelector(".poignee").focus();
+    });
+    outils.querySelector("[data-ranger-annuler]").addEventListener("click", annuler);
+    outils.querySelector("[data-ranger-alpha]").addEventListener("click", function () {
+      function libelle(l) { return l.querySelector(".col-libelle input").defaultValue; }
+      poser(lignes().sort(function (a, b) {
+        return comparateur.compare(libelle(a), libelle(b));
+      }));
+    });
+    outils.addEventListener("submit", function () {
+      outils.elements.ordre.value = lignes().map(function (l) {
+        return l.dataset.ligne;
+      }).join(",");
+    });
+    bloc.addEventListener("keydown", function (e) {
+      if (!actif) { return; }
+      if (e.key === "Escape") { e.preventDefault(); annuler(); return; }
+      var poignee = e.target.closest(".poignee");
+      if (!poignee || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) { return; }
+      e.preventDefault();
+      (e.key === "ArrowUp" ? monter : descendre)(poignee.closest("tr"));
+      numeroter();
+      poignee.scrollIntoView({ block: "nearest" });
+    });
+
+    corps.addEventListener("pointerdown", function (e) {
+      var poignee = e.target.closest(".poignee");
+      if (!poignee || e.button !== 0) { return; }
+      var ligne = poignee.closest("tr");
+      poignee.setPointerCapture(e.pointerId);
+      ligne.classList.add("tenue");
+
+      function suivre(ev) {
+        // Près d'un bord de l'écran, la page défile : une longue liste se range d'un geste.
+        if (ev.clientY < 60) { window.scrollBy(0, -12); }
+        else if (ev.clientY > window.innerHeight - 60) { window.scrollBy(0, 12); }
+        while (ligne.previousElementSibling && ev.clientY < milieu(ligne.previousElementSibling)) {
+          monter(ligne);
+        }
+        while (ligne.nextElementSibling && ev.clientY > milieu(ligne.nextElementSibling)) {
+          descendre(ligne);
+        }
+        numeroter();
+      }
+      function lacher() {
+        ligne.classList.remove("tenue");
+        poignee.removeEventListener("pointermove", suivre);
+        poignee.removeEventListener("lostpointercapture", lacher);
+      }
+      poignee.addEventListener("pointermove", suivre);
+      poignee.addEventListener("lostpointercapture", lacher);
+    });
+
+    outils.hidden = false;
+  });
+})();
+
 // ---------------------------------------------------------------- champs selon le type
 // Un nœud physique n'a ni vmid ni agent invité, un invité n'a ni carte mère ni barrettes,
 // une carte réseau n'a pas de mémoire graphique. Le serveur écarte déjà ces champs d'une
@@ -337,16 +465,19 @@
 })();
 
 // ---------------------------------------------------------------- tri des tableaux
-// Un clic sur l'intitulé d'une colonne trie le tableau, un second clic inverse le sens.
+// Un clic sur l'intitulé d'une colonne trie le tableau, un second inverse le sens, un
+// troisième rend l'ordre d'origine de la page.
 // Le tri se fait sur la valeur lue, pas sur le texte brut : une adresse IP se compare
 // octet par octet (10.2 avant 10.11), un nombre comme un nombre, un nom avec ses chiffres
 // (pve2 avant pve10). Une cellule peut fournir sa clé dans `data-tri` quand ce qu'elle
 // affiche ne se trie pas (« il y a 3 h », une date au format français).
 //
 // Les cases vides restent en bas dans les deux sens : on trie pour voir ce qui est
-// renseigné. Les tableaux dont l'ordre est une saisie (options et champs personnalisés,
-// rangés par leurs flèches) portent `data-sans-tri` : un tri au clic y contredirait
-// l'ordre qu'on vient de régler.
+// renseigné. Les tableaux dont l'ordre est une saisie (options et champs personnalisés)
+// portent `data-sans-tri` : un tri au clic y contredirait l'ordre qu'on vient de régler.
+//
+// Le dernier tri choisi est retenu dans ce navigateur, comme le thème, et reposé au retour
+// sur la page.
 (function () {
   var IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)/;
   var NOMBRE = /^-?\d[\d\u202f\u00a0]*([.,]\d+)?/;
@@ -383,13 +514,58 @@
     return comparateur.compare(a.t, b.t);
   }
 
+  // Les fiches d'un même type partagent leur préférence (/node/12 et /node/15), et un filtre
+  // dans l'adresse n'en change pas. Les colonnes identifient le tableau dans la page ; son
+  // rang départage ceux qui ont les mêmes (le matériel, catégorie par catégorie).
+  var page = location.pathname.replace(/\/\d+(?=\/|$)/g, "/*");
+  var rangs = {};
+  function cleMemoire(titres) {
+    var base = "tri:" + page + ":" + titres.join("|");
+    rangs[base] = (rangs[base] || 0) + 1;
+    return base + ":" + rangs[base];
+  }
+  function lirePreference(nom) {
+    try { return JSON.parse(localStorage.getItem(nom)); } catch (e) { return null; }
+  }
+  function retenir(nom, preference) {
+    try { localStorage.setItem(nom, JSON.stringify(preference)); } catch (e) { /* sans persistance */ }
+  }
+
+  function oublier(nom) {
+    try { localStorage.removeItem(nom); } catch (e) { /* sans persistance */ }
+  }
+
   document.querySelectorAll("table.tbl").forEach(function (tableau) {
     if (tableau.hasAttribute("data-sans-tri") || !tableau.tHead || !tableau.tBodies.length) {
       return;
     }
     var corps = tableau.tBodies[0];
-    if (corps.rows.length < 2) { return; }
     var entetes = tableau.tHead.rows[0].cells;
+    var titres = Array.prototype.map.call(entetes, function (th) { return th.textContent.trim(); });
+    // Avant de sortir sur un tableau trop court : il compte dans le rang des suivants.
+    var memoire = cleMemoire(titres);
+    if (corps.rows.length < 2) { return; }
+
+    var origine = Array.prototype.slice.call(corps.rows);
+
+    function effacerFleches() {
+      Array.prototype.forEach.call(entetes, function (th) { th.removeAttribute("aria-sort"); });
+    }
+    function trier(index, montant) {
+      effacerFleches();
+      entetes[index].setAttribute("aria-sort", montant ? "ascending" : "descending");
+      var lignes = Array.prototype.map.call(corps.rows, function (ligne, rang) {
+        return { ligne: ligne, cle: cle(ligne.cells[index]), rang: rang };
+      });
+      lignes.sort(function (x, y) {
+        if (x.cle === null || y.cle === null) {
+          return (x.cle === null) - (y.cle === null) || x.rang - y.rang;
+        }
+        return (montant ? 1 : -1) * comparer(x.cle, y.cle) || x.rang - y.rang;
+      });
+      lignes.forEach(function (l) { corps.appendChild(l.ligne); });
+    }
+
     Array.prototype.forEach.call(entetes, function (th, index) {
       if (!th.textContent.trim()) { return; }   // colonne d'actions
       var bouton = document.createElement("button");
@@ -398,20 +574,21 @@
       while (th.firstChild) { bouton.appendChild(th.firstChild); }
       th.appendChild(bouton);
       bouton.addEventListener("click", function () {
-        var montant = th.getAttribute("aria-sort") !== "ascending";
-        Array.prototype.forEach.call(entetes, function (autre) { autre.removeAttribute("aria-sort"); });
-        th.setAttribute("aria-sort", montant ? "ascending" : "descending");
-        var lignes = Array.prototype.map.call(corps.rows, function (ligne, rang) {
-          return { ligne: ligne, cle: cle(ligne.cells[index]), rang: rang };
-        });
-        lignes.sort(function (x, y) {
-          if (x.cle === null || y.cle === null) {
-            return (x.cle === null) - (y.cle === null) || x.rang - y.rang;
-          }
-          return (montant ? 1 : -1) * comparer(x.cle, y.cle) || x.rang - y.rang;
-        });
-        lignes.forEach(function (l) { corps.appendChild(l.ligne); });
+        var sens = th.getAttribute("aria-sort");
+        if (sens === "descending") {
+          effacerFleches();
+          origine.forEach(function (l) { corps.appendChild(l); });
+          oublier(memoire);
+          return;
+        }
+        var montant = sens !== "ascending";
+        trier(index, montant);
+        retenir(memoire, { colonne: titres[index], montant: montant });
       });
     });
+
+    var preference = lirePreference(memoire);
+    var retenue = preference && preference.colonne ? titres.indexOf(preference.colonne) : -1;
+    if (retenue !== -1) { trier(retenue, !!preference.montant); }
   });
 })();

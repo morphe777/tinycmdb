@@ -225,6 +225,11 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
         except (TypeError, ValueError):
             return defaut
 
+    def _idents(texte):
+        """Ordre envoyé par le mode « Ranger ». Un identifiant illisible devient None : la
+        comparaison avec la liste réelle le refuse."""
+        return [_int(i) for i in (texte or "").split(",")]
+
     # -- accueil -------------------------------------------------------------
     @r.get("")
     def accueil(request: Request):
@@ -291,15 +296,16 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
             return _retour(retour, erreur=str(exc))
         return _retour(retour, ok="Option enregistrée.")
 
-    @r.post("/listes/{ident}/deplacer")
-    async def deplacer_option(request: Request, ident: int):
+    @r.post("/listes/ordonner")
+    async def ordonner_options(request: Request):
         f = await formulaire(request)
-        o = depot.option(ident)
+        table, champ = f.get("table") or "", f.get("champ") or ""
+        retour = f"/admin/listes?table={quote(table)}"
         try:
-            depot.deplacer_option(ident, -1 if f.get("sens") == "haut" else 1)
+            depot.ordonner_options(table, champ, _idents(f.get("ordre")))
         except ErreurDonnee as exc:
-            return _retour("/admin/listes", erreur=str(exc))
-        return _retour(f"/admin/listes?table={quote(o['tab'])}")
+            return _retour(retour, erreur=str(exc))
+        return _retour(retour, ok=f"Ordre de {champ} enregistré.")
 
     @r.post("/listes/{ident}/supprimer")
     async def supprimer_option(request: Request, ident: int):
@@ -348,14 +354,14 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
             return _retour("/admin/champs", erreur=str(exc))
         return _retour("/admin/champs", ok="Champ enregistré.")
 
-    @r.post("/champs/{ident}/deplacer")
-    async def deplacer_champ(request: Request, ident: int):
+    @r.post("/champs/ordonner")
+    async def ordonner_champs(request: Request):
         f = await formulaire(request)
         try:
-            depot.deplacer_champ(ident, -1 if f.get("sens") == "haut" else 1)
+            depot.ordonner_champs(f.get("table") or "", _idents(f.get("ordre")))
         except ErreurDonnee as exc:
             return _retour("/admin/champs", erreur=str(exc))
-        return _retour("/admin/champs")
+        return _retour("/admin/champs", ok="Ordre des champs enregistré.")
 
     @r.post("/champs/{ident}/supprimer")
     async def supprimer_champ(request: Request, ident: int):
