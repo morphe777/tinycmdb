@@ -100,7 +100,8 @@
 {% macro table_images(objs) %}
 <div class="tbl-scroll"><table class="tbl tbl-images">
   <thead><tr>
-    <th>Image</th><th>Tag</th><th class="num">CVE C/H</th><th>Version disponible</th>
+    <th>Image</th><th>Tag</th><th class="num">CVE C/H</th>
+    <th class="num" title="CVE dont un correctif est publié">Corrigeables C/H</th><th>Version disponible</th>
     <th>Dernier scan</th><th>Stacks</th><th>Applications</th>
   </tr></thead>
   <tbody>
@@ -109,6 +110,7 @@
     <td>{{ m.lien(i) }}</td>
     <td>{% if i.get('Tag') %}<code>{{ i.get('Tag') }}</code>{% endif %}</td>
     <td class="num">{{ m.cve(i) }}</td>
+    <td class="num">{{ m.cve_corrigeables(i) }}</td>
     <td>{% if i.get('Update_available') %}
           {% if i.get('Available_version') %}<span class="maj">→ {{ i.get('Available_version') }}</span>
           {% else %}<span class="maj" title="Cup a détecté une image plus récente sans pouvoir nommer sa version (comparaison par empreinte)">mise à jour, version inconnue</span>{% endif %}

@@ -61,6 +61,20 @@ qui dit le vrai service.
 La file `apps-sans-dns` fait l'inverse : des applications dont l'URL n'a pas de DNS local.
 La CMDB ne modifie pas Pi-hole : propose la correction, elle se fait là-bas.
 
+## Les CVE
+
+Relevées par Trivy sur chaque image en service :
+- `CVE_critical`, `CVE_high` : le total, **failles sans correctif comprises** ;
+- `CVE_critical_fixable`, `CVE_high_fixable` : celles dont un correctif est publié, comptées
+  une fois par faille et par paquet. Raisonne sur celles-ci pour dire quoi faire. `null` :
+  pas encore mesuré, ce n'est pas zéro.
+
+Le total compte chaque occurrence, la part corrigeable non : leur différence ne donne pas le
+nombre de failles sans correctif. Et un correctif publié pour un paquet ne dit pas que
+l'éditeur de l'image l'a déjà repris : vois `Update_available`. La file `cve` de `a_traiter`
+ne retient que les images où `CVE_critical_fixable` dépasse zéro, la plus chargée d'abord ;
+`etat` donne les quatre totaux.
+
 ## Les mises à jour d'images
 
 `Update_available` vient de Cup. Une image en `latest` est comparée par empreinte
@@ -181,8 +195,8 @@ modifiée, un disque dont la santé SMART se dégrade). Devant une panne, commen
 (`type`, `id`) ou à un champ (`champ="Status"`). Les `Last_seen` et les compteurs de CVE
 n'y figurent pas.
 
-Pour un point de situation : `a_traiter` (files d'action : CVE critiques, mises
-à jour disponibles, conteneurs sans stack — `standalone` —, stacks sans application —
+Pour un point de situation : `a_traiter` (files d'action : CVE critiques
+corrigeables, mises à jour disponibles, conteneurs sans stack — `standalone` —, stacks sans application —
 `stacks-no-app`… ; `nombre` est le total, `objets` les 50 premiers), `sursis` (lignes que
 le collecteur ne voit plus et qui seront supprimées), `etat` (santé du collecteur, de la
 base, des sauvegardes, des sources).
@@ -210,7 +224,7 @@ l'administration de la console, pas par l'API. Ne devine pas un libellé, lis `s
 - **Chercher sur Internet à la place de la CMDB** : ce n'est pas interdit, mais ce que tu
   trouves (les caractéristiques d'un modèle, par exemple) a sa place dans le référentiel
   — propose de l'y écrire, pour que la question ne se repose pas.
-- **Créer une option ou un champ** : c'est l'administration de la console.
+- **Créer une option ou un champ, régler Pi-hole** : c'est l'administration de la console.
 
 Toute écriture est journalisée sous le nom de ton jeton (`mcp:<nom>`).
 

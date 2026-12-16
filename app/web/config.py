@@ -3,7 +3,8 @@
 Volontairement séparée de `collector/config.py` plutôt que réutilisée : le service web
 n'a pas besoin de Proxmox ni des sockets Docker, et exiger ces valeurs au démarrage
 ferait échouer un service qui n'en a que faire. Les deux lisent le même `.env`, chacun
-n'y prend que ce qui le concerne.
+n'y prend que ce qui le concerne — plus les PIHOLE_*, que la page d'administration affiche
+(sans le mot de passe) tant qu'aucun réglage n'y est enregistré, voir `cmdb/pihole.py`.
 
 Périmètre du service web = la base SQLite, et rien d'autre (hormis la lecture des pages
 d'accueil des applications pour leurs icônes, voir favicons.py). C'est une propriété de

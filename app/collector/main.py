@@ -11,7 +11,9 @@ from collections import deque
 from datetime import datetime, timezone
 
 import signaux
+import urllib3
 import version
+from cmdb import pihole as reglages_pihole
 from cmdb import sauvegarde
 from cmdb.depot import Depot
 
@@ -402,7 +404,7 @@ def _enrich_manual_ipam(client, cfg, networks):
             logger.exception("Enrichissement IPAM manuel '%s' en échec", address)
 
 
-def run_dns_pass(client, cfg, mesurer_usage):
+def run_dns_pass(client, cfg, mesurer_usage, noter=lambda texte: None):
     """Pi-hole -> DNS. Indépendante des autres passes : les liens vers l'IPAM et les
     machines se calculent à la lecture.
 
@@ -411,6 +413,9 @@ def run_dns_pass(client, cfg, mesurer_usage):
 
     Un Pi-hole qui ne répond pas suspend les suppressions : ses enregistrements portent des
     saisies (applications, notes), et ne pas voir n'est pas constater une absence.
+
+    `noter` porte le résultat au journal affiché par la console : c'est là que regarde celui
+    qui vient de saisir l'adresse et le mot de passe.
     """
     if not cfg.PIHOLES:
         return False
@@ -421,7 +426,9 @@ def run_dns_pass(client, cfg, mesurer_usage):
                 siens = pihole_source.collect(pihole)
                 trouves.update({e["uid"]: e for e in siens})
                 logger.info("Pi-hole %s : %d enregistrements locaux", url, len(siens))
-        except Exception:
+                noter(f"Pi-hole {url} : {len(siens)} enregistrements locaux")
+        except Exception as exc:
+            noter(f"Pi-hole en échec — {exc}")
             logger.exception("Pi-hole %s en échec, on continue sans lui", url)
             complet = mesure = False
 
@@ -728,8 +735,8 @@ def run_cup_pass(client, cfg, cup_targets):
 
 def run_trivy_pass(client, cfg):
     """Images -> Trivy (sous-processus, scan par digest exact) -> Images (CVE_critical,
-    CVE_high, Last_scan). Indépendante des autres passes, comme Cup : lit directement
-    Images, pas besoin d'une passe conteneurs récente. Seules les images avec un
+    CVE_high, leurs parts corrigeables, Last_scan). Indépendante des autres passes, comme
+    Cup : lit directement Images, pas besoin d'une passe conteneurs récente. Seules les images avec un
     Digest_local connu sont scannées — sans lui, pas de référence exacte à pointer."""
     if not cfg.TRIVY_ENABLED:
         return
@@ -747,11 +754,13 @@ def run_trivy_pass(client, cfg):
             result = trivy_source.collect(f"{repo}@{digest}", cfg.TRIVY_CACHE_DIR)
             if result is None:
                 continue
-            # Pas de journal : les deux compteurs bougent au gré de la base de
+            # Pas de journal : les compteurs bougent au gré de la base de
             # vulnérabilités, pas de ce qui tourne (voir stockage.MUETS).
             client.update_row(cfg.TABLE_IMAGES, row["id"], {
                 "CVE_critical": result["cve_critical"],
                 "CVE_high": result["cve_high"],
+                "CVE_critical_fixable": result["cve_critical_fixable"],
+                "CVE_high_fixable": result["cve_high_fixable"],
                 "Last_scan": today,
             })
         except Exception:
@@ -809,6 +818,13 @@ def _dormir(duree):
         time.sleep(min(reste, PAS_DE_VEILLE))
 
 
+def _regler_pihole(depot, cfg):
+    """Pose les réglages Pi-hole en vigueur : ceux de l'administration, sinon l'environnement."""
+    reglages = reglages_pihole.lire(depot)
+    cfg.PIHOLES = reglages_pihole.couples(reglages["url"], reglages["secret"])
+    cfg.PIHOLE_VERIFY_TLS = reglages["verify_tls"]
+
+
 def _setup_logging(level):
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)-8s %(name)s: %(message)s")
 
@@ -818,18 +834,18 @@ def main():
     _setup_logging(cfg.LOG_LEVEL)
     logger.info("TinyCMDB %s", version.libelle(court=False))
 
-    if not cfg.PROXMOX_VERIFY_TLS or not cfg.PIHOLE_VERIFY_TLS:
-        # Sans ça, urllib3 écrit un avertissement PAR REQUÊTE : quelques centaines de
-        # lignes par passe, qui noient les seuls messages qui comptent. Le journal
-        # devient illisible, donc inutile, donc jamais lu le jour où il dit quelque
-        # chose. La vérification reste désactivée, c'est un choix assumé de la
-        # configuration — le répéter n'ajoute rien.
-        import urllib3
-
-        urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    # Sans ça, une vérification TLS désactivée vaut un avertissement de urllib3 PAR REQUÊTE :
+    # quelques centaines de lignes par passe, qui noient les seuls messages qui comptent. Le
+    # journal devient illisible, donc inutile, donc jamais lu le jour où il dit quelque
+    # chose. C'est un choix assumé de la configuration — le répéter n'ajoute rien. Sans
+    # condition : celui de Pi-hole peut changer en cours de route, dans l'administration.
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
     depot = Depot(cfg.DB_PATH)
     client = Stockage(depot)
     logger.info("Base : %s", cfg.DB_PATH)
+    # Une première fois avant la boucle : des variables incohérentes font échouer le
+    # démarrage, comme le reste de la configuration.
+    _regler_pihole(depot, cfg)
 
     last_node_pass = 0.0
     last_dns_usage = 0.0
@@ -870,6 +886,11 @@ def main():
             logger.info("Collecte demandée depuis la console (%s)", demandees)
             etat(en_cours="démarrage", note=f"collecte demandée depuis la console : {demandees}")
 
+        try:
+            _regler_pihole(depot, cfg)
+        except Exception:
+            logger.exception("Réglages Pi-hole illisibles, les précédents sont conservés")
+
         due_for_nodes = (last_node_pass == 0.0 or force_inventaire
                          or (cycle_start - last_node_pass) >= cfg.INTERVAL_NODES)
         # Cup suit les deux demandes : il ne coûte qu'un appel pour tout le parc, et
@@ -895,7 +916,8 @@ def main():
                 logger.info("--- passe DNS ---")
                 etat(en_cours="enregistrements DNS", note="enregistrements DNS…")
                 if run_dns_pass(client, cfg, mesurer_usage=last_dns_usage == 0.0 or (
-                        cycle_start - last_dns_usage) >= cfg.INTERVAL_DNS_USAGE):
+                        cycle_start - last_dns_usage) >= cfg.INTERVAL_DNS_USAGE,
+                        noter=lambda texte: etat(en_cours="enregistrements DNS", note=texte)):
                     last_dns_usage = cycle_start
                 passes["dns"] = time.time()
             last_node_pass = cycle_start

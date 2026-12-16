@@ -211,6 +211,19 @@
 {%- endif -%}
 {%- endmacro %}
 
+{# La part qui a un correctif. Vide tant que Trivy n'est pas repassé depuis l'ajout du
+   compteur : un zéro dirait qu'il n'y a rien à corriger. #}
+{% macro cve_corrigeables(image) -%}
+{%- set c = image.num('CVE_critical_fixable') -%}
+{%- set h = image.num('CVE_high_fixable') -%}
+{%- if c is not none and h is not none -%}
+<span class="cve"><b class="{{ 'cve-crit' if c else 'cve-zero' }}">{{ c }}</b><i>/</i><span
+  class="{{ 'cve-high' if h else 'cve-zero' }}">{{ h }}</span></span>
+{%- else -%}
+<span class="vide" title="sera compté à la prochaine analyse de Trivy">—</span>
+{%- endif -%}
+{%- endmacro %}
+
 {% macro compteur(valeur, libelle, ton='neutre') -%}
 <div class="compteur compteur-{{ ton }}">
   <b>{{ valeur|milliers }}</b><span>{{ libelle }}</span>

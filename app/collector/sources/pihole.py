@@ -49,9 +49,9 @@ class Client:
                                     timeout=TIMEOUT, allow_redirects=False)
         if reponse.is_redirect:
             raise PiholeErreur(f"{self.url} redirige vers {reponse.headers.get('Location')} : "
-                               "mettre cette adresse dans PIHOLE_URL")
+                               "mettre cette adresse dans Administration → Pi-hole")
         if reponse.status_code == 401:
-            raise PiholeErreur(f"{self.url} : mot de passe refusé (PIHOLE_PASSWORD)")
+            raise PiholeErreur(f"{self.url} : mot de passe refusé")
         if reponse.status_code == 404:
             raise PiholeErreur(f"{self.url} : pas d'API v6 à cette adresse (Pi-hole v6 requis)")
         reponse.raise_for_status()

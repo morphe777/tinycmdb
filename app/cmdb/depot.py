@@ -890,11 +890,14 @@ class Depot:
         except (TypeError, ValueError):
             return defaut
 
-    def definir_parametre(self, cle, valeur, acteur):
+    def definir_parametre(self, cle, valeur, acteur, secret=False):
+        """`secret` : le journal dit que la valeur a changé, jamais laquelle — il se lit par
+        l'API et le MCP."""
         with self.transaction() as conn:
             avant = self.parametre(cle)
             conn.execute("INSERT INTO parametre (cle, valeur) VALUES (?, ?) ON CONFLICT (cle) "
                          "DO UPDATE SET valeur = excluded.valeur", (cle, str(valeur)))
             if avant != str(valeur):
+                montrer = (lambda v: "(masqué)" if v else v) if secret else (lambda v: v)
                 self._journaliser(conn, acteur, "paramètre modifié", None, None, cle, cle,
-                                  avant, str(valeur))
+                                  montrer(avant), montrer(str(valeur)))

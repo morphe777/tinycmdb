@@ -2,6 +2,21 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https://semver.org).
 
+## [0.10.0] - 2026-12-16
+
+### Added
+
+- *Administration → Pi-hole*: address, application password and TLS check. Values saved
+  there replace the `PIHOLE_*` variables and apply without a restart. The password is never
+  shown again, but it is stored in the database, and so in its backups.
+- Fixable CVEs: `CVE_critical_fixable` and `CVE_high_fixable` on each image, next to the
+  unchanged totals, in the console, the API and MCP. Filled in by the next Trivy scan.
+
+### Changed
+
+- The `cve` queue only lists images with a fixable critical CVE, most affected first.
+- The collector log on the *État* screen shows the Pi-hole result.
+
 ## [0.9.0] - 2026-12-15
 
 ### Upgrading

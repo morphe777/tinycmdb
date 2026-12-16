@@ -31,6 +31,7 @@ ACTEUR = "collecteur"
 # la première d'un dépannage. Ceux-ci changent à chaque passe, ou au gré de la base de
 # vulnérabilités de Trivy, et noieraient le reste.
 MUETS = frozenset({"Last_seen", "Last_scan", "IP_int", "CVE_critical", "CVE_high",
+                   "CVE_critical_fixable", "CVE_high_fixable",
                    "Last_query", "Observed_since", "Last_check"})
 
 

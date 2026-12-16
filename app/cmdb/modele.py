@@ -124,6 +124,8 @@ TABLES = {
         Champ("Update_available", "bool", "update_available"),
         Champ("CVE_critical", "entier", "cve_critical"),
         Champ("CVE_high", "entier", "cve_high"),
+        Champ("CVE_critical_fixable", "entier", "cve_critical_fixable"),
+        Champ("CVE_high_fixable", "entier", "cve_high_fixable"),
         Champ("Last_scan", "date", "last_scan"),
         Champ("Last_seen", "horodatage", "last_seen"),
         Champ("Notes", "long", "notes"),

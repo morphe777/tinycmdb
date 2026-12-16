@@ -7,6 +7,7 @@
   lignes existantes et création des nouvelles, après un aperçu de ce qui changera ;
 - **Journal** : qui a écrit quoi, quand, depuis où ;
 - **Sauvegardes** : les copies de la base, leur cadence, leur conservation ;
+- **Pi-hole** : l'adresse et le mot de passe dont le collecteur se sert ;
 - **Jetons** : les accès à l'API et au serveur MCP.
 
 Aucune authentification propre, comme le reste de l'interface : l'accès est filtré en
@@ -22,7 +23,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from starlette.datastructures import FormData
 
-from cmdb import modele, sauvegarde
+import signaux
+from cmdb import modele, pihole, sauvegarde
 from cmdb.depot import ErreurDonnee
 
 from . import ecriture, exposition, store
@@ -235,6 +237,7 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
                     nb_perso=sum(len(v) for v in snap.perso.values()),
                     copie=copie, nb_copies=len(sauvegarde.lister(cfg.BACKUP_DIR)),
                     nb_jetons=sum(1 for j in jetons if not j["revoque"]),
+                    nb_pihole=len(pihole.adresses(pihole.lire(depot)["url"])),
                     journal=depot.journal(limite=8))
 
     # -- listes --------------------------------------------------------------
@@ -472,6 +475,38 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
         if chemin is None:
             raise HTTPException(status_code=404, detail="copie introuvable")
         return FileResponse(chemin, media_type="application/vnd.sqlite3", filename=nom)
+
+    # -- Pi-hole -------------------------------------------------------------
+    # La console enregistre, elle ne joint pas Pi-hole : seul le collecteur parle au réseau
+    # (voir config.py). Une collecte est demandée aussitôt, et son journal, sur la page
+    # État, dit si Pi-hole a accepté.
+    def page_pihole(request, saisie=None, **contexte):
+        reglages = pihole.lire(depot)
+        return page(request, "pihole.html", reglages=reglages, saisie=saisie or reglages,
+                    **contexte)
+
+    @r.get("/pihole")
+    def reglages_pihole(request: Request):
+        return page_pihole(request)
+
+    @r.post("/pihole")
+    async def enregistrer_pihole(request: Request):
+        f = await formulaire(request)
+        saisie = {"url": f.get("url") or "", "verify_tls": f.get("verify_tls") == "1",
+                  "sans_secret": f.get("sans_secret") == "1"}
+        try:
+            actif = pihole.enregistrer(depot, saisie["url"], f.get("secret"),
+                                       saisie["sans_secret"], saisie["verify_tls"], ACTEUR)
+        except ValueError as exc:
+            # La page est rendue sur place, la saisie gardée — sauf le mot de passe.
+            return page_pihole(request, saisie, erreur=str(exc))
+        if not actif:
+            return _retour("/admin/pihole", ok="Pi-hole désactivé : les DNS ne sont plus relevés.")
+        if signaux.demander("inventaire"):
+            return _retour("/admin/pihole", ok="Réglages enregistrés, collecte demandée : "
+                                               "le résultat s'affiche sur la page État.")
+        return _retour("/admin/pihole", ok="Réglages enregistrés, pris en compte au prochain "
+                                           "passage du collecteur (une heure au plus).")
 
     # -- jetons --------------------------------------------------------------
     @r.get("/jetons")

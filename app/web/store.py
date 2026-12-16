@@ -20,7 +20,7 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
-from cmdb import sauvegarde
+from cmdb import pihole, sauvegarde
 from cmdb.depot import Depot
 
 from . import schema
@@ -580,6 +580,8 @@ class Snapshot:
         return {
             "cve_critical": sum(i.num("CVE_critical") or 0 for i in self.images),
             "cve_high": sum(i.num("CVE_high") or 0 for i in self.images),
+            "cve_critical_fixable": sum(i.num("CVE_critical_fixable") or 0 for i in self.images),
+            "cve_high_fixable": sum(i.num("CVE_high_fixable") or 0 for i in self.images),
             "scanned": sum(1 for i in self.images if i.get("Last_scan")),
             "images": len(self.images),
             "updates": sum(1 for i in self.images if i.get("Update_available")),
@@ -773,7 +775,7 @@ class Snapshot:
             rows.append({"name": "Pi-hole → DNS", "seen": latest(self.dns),
                          "count": len(self.dns), "cadence": self.cfg.INTERVAL_NODES,
                          "cle": "pihole",
-                         "ou_regarder": "PIHOLE_URL et PIHOLE_PASSWORD, et le journal du "
+                         "ou_regarder": "Administration → Pi-hole, et le journal du "
                                         "collecteur : il y dit ce que Pi-hole a répondu"})
         rows.append({"name": "Docker → Images", "seen": latest(self.images),
                      "count": len(self.images), "cadence": self.cfg.INTERVAL_CONTAINERS,
@@ -971,7 +973,10 @@ def _build_queues(snap):
     Une file vide n'est pas retirée de la liste : voir « 0 » est une information, et
     faire disparaître la ligne ferait douter de sa présence au prochain problème.
     """
-    images_crit = [i for i in snap.images if (i.num("CVE_critical") or 0) > 0]
+    # Les seules corrigeables : une faille sans correctif publié n'attend aucun geste, et n'a
+    # donc rien à faire dans une file d'action. Elle reste comptée dans les totaux.
+    images_crit = sorted((i for i in snap.images if (i.num("CVE_critical_fixable") or 0) > 0),
+                         key=lambda i: (-i.num("CVE_critical_fixable"), i.name.lower()))
     images_update = [i for i in snap.images if i.get("Update_available")]
     never_scanned = [i for i in snap.images if not i.get("Last_scan")]
 
@@ -990,8 +995,8 @@ def _build_queues(snap):
     apps_empty = [a for a in snap.apps if not a.containers and not a.vms]
 
     return [
-        _q("cve", "Images portant au moins une CVE critique",
-           "corrigeable par une mise à jour d'image dans la plupart des cas",
+        _q("cve", "Images portant au moins une CVE critique corrigeable",
+           "un correctif est publié pour le paquet en cause : mettre à jour l'image",
            "crit", images_crit, "images"),
         _q("containers-down", "Conteneurs arrêtés ou en redémarrage permanent",
            "un redémarrage en boucle est une panne, pas un état",
@@ -1306,8 +1311,10 @@ class Store:
     def _load(self):
         started = time.time()
         rows, options, perso = self.depot.lire_tout()
+        # Sans le mot de passe de Pi-hole : l'instantané sert toutes les pages et l'API.
         parametres = {r["cle"]: r["valeur"] for r in
-                      self.depot.conn.execute("SELECT cle, valeur FROM parametre")}
+                      self.depot.conn.execute("SELECT cle, valeur FROM parametre WHERE cle != ?",
+                                              (pihole.CLE_SECRET,))}
         snapshot = Snapshot(self.cfg, rows, datetime.now(timezone.utc),
                             options=options, perso=perso, parametres=parametres)
         # Depuis le cache seulement : une découverte en cours se poursuit en arrière-plan,

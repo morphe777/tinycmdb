@@ -1,0 +1,51 @@
+{% extends "admin/cadre.html" %}
+{% block titre %}Pi-hole — Administration{% endblock %}
+{% block titre_admin %}Pi-hole{% endblock %}
+
+{% block admin %}
+<p class="intro">Le collecteur relève les DNS locaux sur Pi-hole v6, en lecture seule.
+  {% if reglages.administration %}Ces réglages remplacent les variables <code>PIHOLE_*</code>.
+  {% elif reglages.url %}Réglages actuels : ceux des variables <code>PIHOLE_*</code>.
+    Enregistrer ici les remplace.
+  {% else %}Aucun Pi-hole n'est configuré.{% endif %}</p>
+
+<section class="bloc">
+  <h2>Connexion
+    {% call m.aide("Connexion à Pi-hole") %}
+      <p><b>Adresse</b><br>Celle de l'interface de Pi-hole, de préférence en
+        <code>https</code> : en <code>http</code>, le mot de passe circule en clair.<br>
+        Plusieurs Pi-hole : les séparer par des virgules. Vide : les DNS ne sont plus
+        relevés, et le mot de passe est effacé.</p>
+      <p><b>Mot de passe</b><br>Un <b>mot de passe d'application</b>, créé dans les réglages de
+        Pi-hole. Un seul pour tous, ou un par adresse, séparés par des virgules dans le même
+        ordre.<br>Il n'est jamais réaffiché. Il est en clair dans la base, donc aussi dans
+        ses sauvegardes.</p>
+      <p><b>Changer l'adresse</b> demande de ressaisir le mot de passe : il ne part jamais
+        vers une adresse pour laquelle il n'a pas été saisi.</p>
+    {% endcall %}
+  </h2>
+  <form method="post" action="/admin/pihole" class="edition form-pihole">
+    <div class="champ">
+      <label for="p-url">Adresse</label>
+      <input id="p-url" type="text" name="url" value="{{ saisie.url }}" autocomplete="off"
+             placeholder="https://pihole.example.test" spellcheck="false">
+    </div>
+    <div class="champ">
+      <label for="p-mdp">Mot de passe d'application</label>
+      <input id="p-mdp" type="password" name="secret" autocomplete="new-password"
+             placeholder="{{ 'enregistré — vide : inchangé' if reglages.secret else 'aucun' }}">
+    </div>
+    <div class="champ">
+      <label class="bascule"><input type="checkbox" name="verify_tls" value="1"
+        {{ 'checked' if saisie.verify_tls }}> Vérifier le certificat TLS</label>
+      <small class="notice">À décocher pour un certificat auto-signé.</small>
+    </div>
+    <div class="champ">
+      <label class="bascule"><input type="checkbox" name="sans_secret" value="1"
+        {{ 'checked' if saisie.sans_secret }}> Pi-hole sans mot de passe</label>
+      <small class="notice">Efface celui qui est enregistré.</small>
+    </div>
+    <div class="barre-form"><button type="submit" class="bouton bouton-primaire">Enregistrer</button></div>
+  </form>
+</section>
+{% endblock %}

@@ -867,7 +867,7 @@ a.case:hover { outline: 2px solid var(--encre); outline-offset: 1px; text-decora
    une zone de texte en chasse fixe au milieu d'une fiche, entre autres — et sans
    `width: 100%` chacun prend une largeur differente, tiree de son contenu. */
 .champ input[type="text"], .champ input[type="url"], .champ input[type="number"],
-.champ select, .champ textarea,
+.champ input[type="password"], .champ select, .champ textarea,
 .ligne-champ input[type="text"], .ligne-champ input[type="url"],
 .ligne-champ input[type="number"], .ligne-champ select, .ligne-champ textarea {
   font: inherit; font-size: 14px; width: 100%; min-width: 0; box-sizing: border-box;
@@ -1304,6 +1304,11 @@ a.case-libre:hover {
 /* Intitulés d'une ou deux lignes selon la largeur : les champs s'alignent sur leur bas,
    pas sur le haut de leur intitulé. */
 .edition.form-reglages { align-items: end; }
+/* Les deux champs sur une ligne, chacun avec sa case juste dessous. */
+@media (min-width: 620px) { .edition.form-pihole { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.champ > label.bascule {
+  font-size: 14px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--encre);
+}
 @media (max-width: 620px) {
   .edition.form-jeton, .edition.form-champ { grid-template-columns: 1fr; }
 }

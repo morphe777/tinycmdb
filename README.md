@@ -76,7 +76,7 @@ mkdir -p data && sudo chown 1000:1000 data    # the container runs as UID 1000
 ```
 
 In `.env`, set `PROXMOX_URL` and `PROXMOX_TOKEN`, and/or `DOCKER_HOSTS`, then `WEB_BIND_IP`
-to your host's own address. For Pi-hole, add `PIHOLE_URL` and `PIHOLE_PASSWORD`. The file
+to your host's own address. Pi-hole is set up later, in *Administration → Pi-hole*. The file
 explains every variable. Scans are off by default: enable them with `TRIVY_ENABLED` and
 `CUP_ENABLED`.
 
@@ -121,7 +121,7 @@ at the node's `Docker_IP`, else at its only known address, else by name. If you 
   your own grouping** of stacks and machines, always entered by hand.
 - **The journal** records every edit, and the changes the collector sees between two passes.
 
-Select options, custom fields, CSV import and export, backups and tokens are managed in
+Select options, custom fields, CSV import and export, backups, Pi-hole and tokens are managed in
 *Administration*.
 
 ## API and MCP

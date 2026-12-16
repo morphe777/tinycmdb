@@ -76,7 +76,8 @@ _CONTAINER = {
 _IMAGE = {
     "Reference": AUTO, "Registry": AUTO, "Repository": AUTO, "Tag": AUTO,
     "Digest_local": AUTO, "Available_version": AUTO, "Update_available": AUTO,
-    "CVE_critical": AUTO, "CVE_high": AUTO, "Last_scan": AUTO, "Last_seen": AUTO,
+    "CVE_critical": AUTO, "CVE_high": AUTO, "CVE_critical_fixable": AUTO,
+    "CVE_high_fixable": AUTO, "Last_scan": AUTO, "Last_seen": AUTO,
     "Container": AUTO,
     "Notes": MANUEL,
 }

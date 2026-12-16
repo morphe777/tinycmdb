@@ -214,7 +214,8 @@ def creer(data, redacteur):
     @serveur.tool(annotations=LECTURE)
     def etat() -> dict:
         """Santé du dispositif : collecteur, base, sauvegarde, socket-proxies, Trivy, Cup,
-        fraîcheur de chaque source, et totaux de l'inventaire."""
+        fraîcheur de chaque source, et totaux de l'inventaire — dont les CVE, et celles qui
+        ont un correctif (`cve_critical_fixable`, `cve_high_fixable`)."""
         _courant()
         return exposition.etat(snap())
 

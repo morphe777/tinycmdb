@@ -205,7 +205,8 @@ FICHE_FIELDS = {
     "image": [
         ("Registry", "text"), ("Repository", "text"), ("Tag", "text"),
         ("Available_version", "text"), ("Update_available", "bool"),
-        ("CVE_critical", "text"), ("CVE_high", "text"), ("Last_scan", "date"),
+        ("CVE_critical", "text"), ("CVE_critical_fixable", "text"),
+        ("CVE_high", "text"), ("CVE_high_fixable", "text"), ("Last_scan", "date"),
         ("Digest_local", "mono"), ("Last_seen", "datetime"), ("Notes", "long"),
     ],
     "ipam": [
