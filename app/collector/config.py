@@ -122,9 +122,9 @@ def load():
     cfg.INTERVAL_NODES = _get_int("INTERVAL_NODES", 3600)
     cfg.INTERVAL_CUP = _get_int("INTERVAL_CUP", 21600)
     cfg.INTERVAL_TRIVY = _get_int("INTERVAL_TRIVY", 86400)
-    # Dates de dernière requête : un appel par nom, dans l'historique de Pi-hole. Le seuil
-    # d'usage se compte en semaines, une mesure par jour suffit.
-    cfg.INTERVAL_DNS_USAGE = _get_int("INTERVAL_DNS_USAGE", 86400)
+    # Usage des noms DNS : Pi-hole ne dit que les dernières 24 heures, il faut donc mesurer
+    # nettement plus souvent pour ne laisser aucun trou. Deux appels légers à chaque fois.
+    cfg.INTERVAL_DNS_USAGE = _get_int("INTERVAL_DNS_USAGE", 21600)
     cfg.RETIRE_GRACE_HOURS = _get_int("RETIRE_GRACE_HOURS", 72)
 
     cfg.RUN_ONCE = _get_bool("RUN_ONCE", False)

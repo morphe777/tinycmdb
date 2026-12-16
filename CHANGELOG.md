@@ -2,6 +2,14 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https://semver.org).
 
+## [0.10.1] - 2026-12-16
+
+### Fixed
+
+- Measuring DNS usage could freeze Pi-hole, and so the whole network, for minutes: it
+  searched the on-disk query history once per name. It now makes two light in-memory calls
+  every 6 hours. `Last_query` is therefore accurate to 24 hours.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added

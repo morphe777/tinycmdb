@@ -6,7 +6,8 @@ API de Pi-hole v6 (https://docs.pi-hole.net/api/), en lecture seulement :
   nombre est limité côté Pi-hole, en laisser traîner finirait par fermer la porte ;
 - `GET /api/config/dns/hosts` : `"IP NOM [NOM ...]"` ;
 - `GET /api/config/dns/cnameRecords` : `"alias,cible[,TTL]"` ;
-- `GET /api/queries?domain=…` : la requête la plus récente pour un nom.
+- `GET /api/stats/top_domains` et `GET /api/queries?length=1` : les noms demandés
+  dernièrement, et depuis quand (voir `usage`, et ce qu'il ne faut pas y faire).
 
 Utiliser un mot de passe d'application : tant que `webserver.api.app_sudo` reste à false
 (le défaut), Pi-hole lui refuse de modifier la configuration.
@@ -14,16 +15,13 @@ Utiliser un mot de passe d'application : tant que `webserver.api.app_sudo` reste
 
 import ipaddress
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import requests
 
 logger = logging.getLogger("cmdb.pihole")
 
 TIMEOUT = 15
-# L'historique sur disque couvre trois mois par défaut : le parcourir prend du temps sur
-# un petit matériel.
-TIMEOUT_HISTORIQUE = 60
 
 
 class PiholeErreur(Exception):
@@ -137,23 +135,37 @@ def lire_cname(ligne):
     return [_enregistrement(nom_dns(a), "CNAME", nom_dns(cible), ttl) for a in alias]
 
 
-def derniere_requete(client, nom):
-    """(dernière requête pour ce nom ou None, début de l'historique)."""
-    # Un nom sans domaine peut être demandé sous sa forme complète (« nas » -> « nas.lan »).
-    motifs = [nom] if "." in nom else [nom, f"{nom}.*"]
-    vue, debut = None, None
-    for motif in motifs:
-        reponse = client.get("queries", timeout=TIMEOUT_HISTORIQUE, domain=motif, length=1,
-                             disk="true")
-        for q in reponse.get("queries") or []:
-            if q.get("time"):
-                vue = max(vue or 0, q["time"])
-        debut = reponse.get("earliest_timestamp_disk") or debut
-    if not debut:
+def usage(client, noms):
+    """{nom: (dernière requête ou None, début de la période observée)}.
+
+    Ne JAMAIS interroger l'historique sur disque (`queries?disk=true`) : il n'a pas d'index
+    par nom, chaque recherche le parcourt en entier, et Pi-hole ne répond plus au DNS tant
+    qu'elle dure — son verrou est pris par un fil qui attend la base. Une recherche par nom
+    coupait ainsi le réseau pendant des minutes.
+
+    Deux lectures en mémoire suffisent, quel que soit le nombre de noms : les noms demandés
+    sur la fenêtre glissante (24 h par défaut), et le début de cette fenêtre. L'ancienneté,
+    c'est la CMDB qui la tient, d'une mesure à l'autre. Faute de date exacte, un nom demandé
+    dans la fenêtre est daté de la mesure.
+    """
+    reponse = client.get("stats/top_domains", count=1_000_000, blocked="false")
+    domaines = reponse.get("domains")
+    if not isinstance(domaines, list) or reponse.get("total_queries", -1) < 0:
+        raise PiholeErreur(f"{client.url} : noms demandés non communiqués (niveau de "
+                           "confidentialité de Pi-hole ?), usage non mesurable")
+    debut = client.get("queries", length=1).get("earliest_timestamp")
+    if not domaines or not debut:
         # Sans historique, « aucune requête » ne veut rien dire : mieux vaut ne pas mesurer.
-        raise PiholeErreur(f"{client.url} : pas d'historique des requêtes (database.maxDBdays "
-                           "à 0, ou base vide), usage des noms non mesurable")
-    return _date(vue), _date(debut)
+        raise PiholeErreur(f"{client.url} : aucune requête en mémoire, usage non mesurable")
+    demandes = {nom_dns(d.get("domain") or "") for d in domaines}
+    # Un nom sans domaine peut être demandé sous sa forme complète (« nas » -> « nas.lan »).
+    courts = {d.split(".")[0] for d in demandes}
+    maintenant = datetime.now(timezone.utc)
+    # Jamais plus de 24 h : Pi-hole ne réactualise pas cette date à chaque requête, et une
+    # période surestimée ferait déclarer inutilisé un nom qui a servi.
+    debut = max(_date(debut), maintenant - timedelta(hours=24))
+    return {nom: (maintenant if nom in demandes or ("." not in nom and nom in courts) else None,
+                  debut) for nom in noms}
 
 
 def _date(secondes):

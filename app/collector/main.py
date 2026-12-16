@@ -437,7 +437,7 @@ def run_dns_pass(client, cfg, mesurer_usage, noter=lambda texte: None):
         for url, mot_de_passe in cfg.PIHOLES:
             try:
                 with pihole_source.Client(url, mot_de_passe, cfg.PIHOLE_VERIFY_TLS) as pihole:
-                    usages.append({nom: pihole_source.derniere_requete(pihole, nom) for nom in noms})
+                    usages.append(pihole_source.usage(pihole, noms))
             except Exception:
                 # Une mesure partielle ferait passer pour inutilisé un nom demandé à l'autre
                 # Pi-hole : tout ou rien.
@@ -488,6 +488,10 @@ def _usage_dns(existante, mesures, maintenant, nouveau):
     """Dernière requête connue, et la période sur laquelle on l'a cherchée.
 
     La dernière requête ne recule jamais : Pi-hole purge son historique, la CMDB non.
+
+    Chaque mesure ne voit que les dernières 24 heures. Si la précédente est plus ancienne
+    (collecteur arrêté), un nom a pu servir entre les deux sans qu'on le sache : la période
+    observée repart de zéro, plutôt que de le déclarer inutilisé à tort.
     """
     existante = existante or {}
     vues = [vue.isoformat() for vue, _ in mesures if vue]
@@ -496,10 +500,13 @@ def _usage_dns(existante, mesures, maintenant, nouveau):
     fields = {"Last_check": maintenant.isoformat()}
     if vues:
         fields["Last_query"] = max(vues, key=datetime.fromisoformat)
-    if not existante.get("Observed_since"):
+    debut = max(debut for _, debut in mesures)
+    precedente = existante.get("Last_check")
+    trou = precedente and datetime.fromisoformat(precedente) < debut
+    if trou or not existante.get("Observed_since"):
         # Un enregistrement apparu entre deux passages n'est observé que depuis maintenant :
         # l'historique qui précède ne pouvait pas le contenir.
-        depuis = maintenant if nouveau else max(debut for _, debut in mesures)
+        depuis = maintenant if nouveau else debut
         fields["Observed_since"] = depuis.isoformat()
     return fields
 

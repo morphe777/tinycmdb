@@ -53,7 +53,8 @@ qui dit le vrai service.
 - `dns-ip-inconnue` : adresse absente de l'IPAM — machine disparue, **ou** équipement jamais
   saisi. Ne conclus pas sans vérifier ;
 - `dns-cible-inconnue` : CNAME vers un nom qui n'existe pas localement ;
-- `dns-inutilise` : aucune requête depuis 30 jours. `Last_query` est la dernière connue,
+- `dns-inutilise` : aucune requête depuis 30 jours. `Last_query` est la dernière connue
+  (à 24 h près),
   cherchée entre `Observed_since` et `Last_check` ; ces champs vides, l'usage n'a pas été
   mesuré. Une supervision qui interroge un nom le fait paraître utilisé ;
 - `dns-sans-lien` : ni application, ni machine de ce nom, ni cible d'un alias.
