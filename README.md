@@ -7,7 +7,6 @@ Docker, scans your images, and gives people and AI agents one place to read the 
 
 <br clear="left">
 
-
 Homelab inventories decay because a script overwrites what you typed and you never
 notice. TinyCMDB marks each field as *automatic* or *manual*, and only lets you edit the
 ones the collector will never rewrite.
@@ -37,12 +36,6 @@ infrastructure. It is built for a few hundred rows, not for an enterprise: no ti
 no approval workflow, no multi-tenancy.
 
 The interface and code comments are in French.
-
-<details>
-<summary>More screenshots</summary>
-
-
-</details>
 
 ## Install
 
