@@ -18,6 +18,8 @@
           machine. Une interface ajoutée ensuite la fait revenir.</p>
         <p><b>Non étiqueté</b><br>Une carte sans VLAN déclaré et sans adresse connue peut
           recevoir tous les VLAN de son pont : elle compte à part.</p>
+        <p><b>Conteneur à adresse propre</b> (macvlan)<br>Il met son hôte dans son VLAN : il
+          figure parmi les interfaces de l'hôte, et son usage s'y saisit.</p>
         <p><b>Hors Proxmox</b><br>Seules les adresses saisies sont connues.</p>
       {% endcall %}
       {% endif %}

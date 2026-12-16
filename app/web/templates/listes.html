@@ -64,7 +64,8 @@
   {% for p in n.pattes %}
   {% set o = p.objet %}
   <tr>
-    <td>{% if p.nom %}<a href="{{ o.url }}">{{ p.nom }}</a>{% if p.appareil and p.appareil != p.nom %} <span class="vide">{{ p.appareil }}</span>{% endif %}
+    <td>{% if p.conteneur %}{{ m.lien_ref(p.conteneur) }} <span class="vide">conteneur</span>
+        {% elif p.nom %}<a href="{{ o.url }}">{{ p.nom }}</a>{% if p.appareil and p.appareil != p.nom %} <span class="vide">{{ p.appareil }}</span>{% endif %}
         {% else %}<span class="vide" title="Adresse saisie : aucune interface n'est relevée sur cette machine">non relevée</span>{% endif %}</td>
     <td>{% for v in p.vlans %}{% if v.vlan %}<a href="{{ v.vlan.url }}">{{ v.nom }}</a>{% else %}{{ v.nom }}{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="vide">—</span>{% endfor %}</td>
     <td class="{{ 'ligne-champ' if edition }}">{% if edition %}<input type="text" name="usage.{{ o.kind }}.{{ o.id }}" value="{{ p.usage or '' }}" maxlength="255"
@@ -182,7 +183,7 @@
 <div class="tbl-scroll"><table class="tbl">
   <thead><tr>
     <th>Adresse</th><th>VLAN</th><th>Hostname</th><th>MAC</th><th>Constructeur</th>
-    <th>Type</th><th>Statut</th><th>Nœud</th><th>Vue</th>
+    <th>Type</th><th>Statut</th><th>Nœud / conteneur</th><th>Vue</th>
   </tr></thead>
   <tbody>
   {% for ip in objs %}
@@ -194,7 +195,7 @@
     <td>{{ ip.get('Vendor') or '' }}</td>
     <td>{{ ip.sel('Type') or '' }}</td>
     <td>{{ m.badge(ip.sel('Status'), 'warn' if ip.sel('Status') == 'To check' else 'neutre') }}</td>
-    <td>{% if ip.node %}{{ m.lien_ref(ip.node) }}{% else %}<span class="vide">—</span>{% endif %}</td>
+    <td>{% if ip.node %}{{ m.lien_ref(ip.node) }}{% elif ip.conteneurs %}{{ m.liens(ip.conteneurs) }}{% else %}<span class="vide">—</span>{% endif %}</td>
     {% set vu = ip.dt('Last_seen') %}<td data-tri="{{ vu.isoformat() if vu }}">{{ vu|ago }}</td>
   </tr>
   {% endfor %}

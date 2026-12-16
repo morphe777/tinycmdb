@@ -2,6 +2,20 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https://semver.org).
 
+## [0.12.0] - 2026-12-16
+
+### Added
+
+- Containers with their own IP address (macvlan, ipvlan): the address is collected, added to
+  the IPAM and linked to the container, and so are its DNS names. A container address counts as
+  its own when it belongs to a declared VLAN; no change is needed on the socket proxy.
+- Such a container puts its host in its VLAN: it is listed among the host's interfaces, and
+  counts in the "machines in several VLANs" queue.
+
+### Changed
+
+- Queue `apps-sans-dns` ignores applications served by a container with its own address.
+
 ## [0.11.0] - 2026-12-16
 
 ### Upgrading

@@ -70,7 +70,7 @@ adresse. Le nom d'un nœud, lui, est celui de l'hyperviseur : il peut différer.
 Files voisines de `a_traiter` : `apps-sans-dns` (application sans nom DNS lié, ni machine
 liée directement qui ait une adresse), `ip-sans-dns` (adresse sans enregistrement A),
 `ip-sans-noeud` (adresse sans machine). Ces deux dernières ignorent passerelles, VIP,
-broadcast, plages DHCP et adresses libres.
+broadcast, plages DHCP et adresses libres. Un conteneur à adresse propre vaut une machine.
 La CMDB ne modifie pas Pi-hole : propose la correction, elle se fait là-bas.
 
 ## Les interfaces réseau
@@ -82,11 +82,17 @@ pare-feu : la file `multi-vlan` la retient tant qu'une de ses interfaces n'a pas
 
 - Écris `Usage` sur l'objet que désignent `type` et `id` de l'entrée : l'`interface` relevée,
   ou l'`ip` quand aucune interface ne la porte (machine hors Proxmox).
+- Un conteneur à adresse propre (macvlan, ipvlan) met son hôte dans son VLAN : il figure
+  dans les `interfaces` de l'hôte (`conteneur`), et son `Usage` s'écrit sur l'`ip`.
 - `Tag` est le VLAN déclaré dans Proxmox, `Bridge` le pont, `Device` le nom dans le système.
 - VLAN « non étiqueté (vmbr0) » : carte sans VLAN déclaré ni adresse connue. Elle peut
   recevoir tous les VLAN du pont, et compte à part.
 - Un tunnel (`wg0`) apparaît sans VLAN et n'entre pas dans l'IPAM. Les réseaux internes de
   Docker sont ignorés. D'un hyperviseur, seules les interfaces avec adresse sont relevées.
+
+Sur un `conteneur`, `Addresses` liste ses adresses propres : celles qui tombent dans un VLAN du
+référentiel. Vide, il n'est joignable que par son hôte. L'`ip` correspondante n'a pas de `Node` ;
+`liens.conteneurs` dit qui la porte.
 
 ## Les CVE
 

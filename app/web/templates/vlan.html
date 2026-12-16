@@ -39,7 +39,7 @@
           {% for c in bloc %}
             {% if c.ip %}
               <a class="case case-{{ c.state }}" href="{{ c.ip.url }}"
-                 title="{{ c.address }} — {{ c.ip.get('Hostname') or c.ip.get('FQDN') or 'sans nom' }}{% if c.ip.node %} — {{ c.ip.node.name }}{% endif %}">{{ c.host }}</a>
+                 title="{{ c.address }} — {{ c.ip.get('Hostname') or c.ip.get('FQDN') or 'sans nom' }}{% if c.ip.node %} — {{ c.ip.node.name }}{% elif c.ip.conteneurs %} — {{ c.ip.conteneurs[0].name }}{% endif %}">{{ c.host }}</a>
             {% elif c.state == 'free' and not edition %}
               <a class="case case-free case-libre" href="{{ vlan.url }}?nouvelle={{ c.address }}#creer-ip"
                  data-nouvelle="{{ c.address }}"

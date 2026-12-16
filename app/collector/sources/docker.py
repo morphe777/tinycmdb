@@ -110,6 +110,7 @@ def collect(host_url, cfg):
         results.append({
             "name": name,
             "fields": container_fields,
+            "reseaux": _adresses(c),
             "image_reference": image_ref,
             "image_fields": image_fields,
             "cup_mode": cup_mode,
@@ -117,6 +118,19 @@ def collect(host_url, cfg):
         })
 
     return results
+
+
+def _adresses(conteneur):
+    """Adresses IPv4 du conteneur sur ses réseaux Docker : [{"ip", "mac", "fixe"}], ou None
+    s'il ne tourne pas — Docker n'en dit alors rien. Savoir lesquelles sont propres au réseau
+    local revient à main.py, qui connaît les VLAN : le socket-proxy ne donne pas accès au type
+    des réseaux, et l'exiger obligerait à reconfigurer chaque hôte."""
+    if conteneur.get("State") not in ("running", "paused"):
+        return None
+    reseaux = ((conteneur.get("NetworkSettings") or {}).get("Networks") or {}).values()
+    return [{"ip": r["IPAddress"], "mac": (r.get("MacAddress") or "").upper() or None,
+             "fixe": bool((r.get("IPAMConfig") or {}).get("IPv4Address"))}
+            for r in reseaux if r and r.get("IPAddress")]
 
 
 def _fetch_restart_policy(session, host_url, container_id, name):

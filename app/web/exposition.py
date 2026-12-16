@@ -100,7 +100,8 @@ def interfaces(node):
     l'interface relevée, ou l'adresse quand aucune interface ne la porte."""
     return [{**resume(p["objet"]), "appareil": p["appareil"],
              "vlans": [v["nom"] for v in p["vlans"]], "mac": p["mac"],
-             "adresses": p["adresses"], "noms": p["noms"], "usage": p["usage"]}
+             "conteneur": resume(p["conteneur"]), "adresses": p["adresses"],
+             "noms": p["noms"], "usage": p["usage"]}
             for p in node.pattes]
 
 
@@ -140,7 +141,8 @@ def objet(snap, obj):
     elif k == "dns":
         sortie["liens"] = {
             "adresses": _resumes(obj.ips), "noeuds": _resumes(obj.nodes),
-            "cibles": _resumes(obj.cibles), "alias": _resumes(obj.alias),
+            "conteneurs": _resumes(obj.conteneurs), "cibles": _resumes(obj.cibles),
+            "alias": _resumes(obj.alias),
             "applications": _resumes(obj.apps),
         }
         sortie["adresses_finales"] = obj.adresses
@@ -155,6 +157,7 @@ def objet(snap, obj):
         sortie["liens"] = {
             "hote": resume(obj.host), "image": resume(obj.image),
             "stack": resume(obj.stack), "applications": _resumes(obj.apps),
+            "adresses": _resumes(obj.ips), "dns": _resumes(obj.dns),
         }
     elif k == "image":
         sortie["liens"] = {
@@ -164,6 +167,7 @@ def objet(snap, obj):
         }
     elif k == "ipam":
         sortie["liens"] = {"noeud": resume(obj.node), "vlan": resume(obj.vlan),
+                           "conteneurs": _resumes(obj.conteneurs),
                            "interfaces": _resumes(obj.interfaces), "dns": _resumes(obj.dns)}
     elif k == "vlan":
         sortie["liens"] = {"adresses": _resumes(obj.ips)}
@@ -334,6 +338,7 @@ def contexte(snap, obj):
         sortie["applications"] = [ligne_liste(snap, a, vides=False) for a in obj.apps]
     elif k == "ipam":
         sortie["noeud"] = _noeud_compact(snap, obj.node)
+        sortie["conteneurs"] = [ligne_liste(snap, c, vides=False) for c in obj.conteneurs]
         sortie["vlan"] = ligne_liste(snap, obj.vlan, vides=False) if obj.vlan else None
     elif k == "image":
         sortie["hotes"] = [_noeud_compact(snap, h, materiel=False)

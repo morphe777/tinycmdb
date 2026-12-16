@@ -108,6 +108,8 @@ TABLES = {
         Champ("Service", "texte", "service"),
         Champ("Status", "select", "status"),
         Champ("Ports", "texte", "ports"),
+        # Adresses propres, dans un VLAN du référentiel (migration 009).
+        Champ("Addresses", "texte", "addresses"),
         Champ("Restart_policy", "select", "restart_policy"),
         Champ("Stack", "texte", "stack"),
         Champ("Compose_path", "texte", "compose_path"),

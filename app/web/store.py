@@ -297,6 +297,7 @@ class Snapshot:
 
         self._link_graph()
         self._marquer_perdus()
+        self._lier_conteneurs()
         self._lier_dns()
         self._sort()
         self._lier_interfaces()
@@ -417,6 +418,22 @@ class Snapshot:
                                 key=lambda s: s.name.lower())
             app.hors_stack = [c for c in app.containers if not c.stack]
 
+    def _lier_conteneurs(self):
+        """Adresse -> conteneur, pour ceux qui ont la leur sur le réseau local. Un conteneur
+        recréé ailleurs laisse derrière lui une ligne perdue : elle ne compte que si aucune
+        autre ne porte l'adresse."""
+        par_adresse = {}
+        for c in self.containers:
+            c.ips, c.dns = [], []
+            for adresse in (c.get("Addresses") or "").split(","):
+                par_adresse.setdefault(_ip_to_int(adresse), []).append(c)
+        par_adresse.pop(None, None)
+        for ip in self.ips:
+            porteurs = par_adresse.get(_ip_to_int(ip.get("Address")), [])
+            ip.conteneurs = [c for c in porteurs if not c.perdu] or porteurs
+            for c in ip.conteneurs:
+                c.ips.append(ip)
+
     def _lier_dns(self):
         """DNS -> adresse -> machine, et le nom de chaque adresse.
 
@@ -453,9 +470,11 @@ class Snapshot:
             finaux = arrivee(d, frozenset())
             d.adresses = sorted({f.get("Target") for f in finaux if f.get("Target")})
             d.ips = [ips[a] for a in map(_ip_to_int, d.adresses) if a in ips]
-            d.nodes = list({ip.node.id: ip.node for ip in d.ips if ip.node}.values())
+            d.conteneurs = list({c.id: c for ip in d.ips for c in ip.conteneurs}.values())
+            machines = [ip.node for ip in d.ips] + [c.host for c in d.conteneurs]
+            d.nodes = list({n.id: n for n in machines if n}.values())
             d.apps = self._resolve("application", d.row, "Application")
-            for obj in d.ips + d.nodes + d.apps:
+            for obj in d.ips + d.nodes + d.conteneurs + d.apps:
                 obj.dns.append(d)
             d.constats = [] if d.perdu else _constats_dns(d)
 
@@ -490,6 +509,9 @@ class Snapshot:
         interface ne porte, l'adresse elle-même : hors Proxmox, on ne connaît rien d'autre.
         C'est l'objet dont elle vient qui porte l'usage.
 
+        L'adresse propre d'un conteneur est une patte de son hôte : c'est par lui qu'elle est
+        dans ce VLAN.
+
         Une carte sans étiquette ni adresse compte pour un VLAN à part : sur un pont qui
         connaît les VLAN, elle les reçoit tous.
         """
@@ -508,6 +530,7 @@ class Snapshot:
                 i.name = f"{i.node.name} · {i.get('Name')}"
                 i.node.interfaces.append(i)
         self.interfaces.sort(key=lambda o: o.name.lower())
+        relevees = {a for i in self.interfaces if not i.perdu for a in i.adresses}
 
         for node in self.nodes:
             node.interfaces.sort(key=lambda i: _ordre_naturel(i.get("Name")))
@@ -537,7 +560,17 @@ class Snapshot:
                     vlans = [_vlan(None, f"non étiqueté ({i.get('Bridge') or 'sans pont'})")]
                 i.vlans = list({v["cle"]: v for v in vlans}.values())
                 node.pattes.append(self._patte(i, i.get("Name"), i.vlans, adresses, i.ips))
+            # Une adresse déjà portée par une interface y a son usage : une seconde patte ne
+            # pourrait pas recevoir le sien, et la machine ne sortirait jamais de la file.
+            portees = {ip.id: (ip, c) for c in node.containers if not c.perdu
+                       for ip in c.ips if not ip.perdu and ip.name not in relevees}
+            for ip, c in portees.values():
+                vlans = [_vlan(ip.vlan)] if ip.vlan else []
+                node.pattes.append({**self._patte(ip, c.name, vlans, [ip.name], [ip]),
+                                    "conteneur": c})
             for ip in libres:
+                if ip.id in portees:
+                    continue
                 vlans = [_vlan(ip.vlan)] if ip.vlan else []
                 node.pattes.append(self._patte(ip, None, vlans, [ip.name], [ip]))
             node.vlans = list({v["cle"]: v for p in node.pattes for v in p["vlans"]}.values())
@@ -545,7 +578,8 @@ class Snapshot:
             node.pattes_sans_usage = [p for p in node.pattes if not p["usage"]]
 
     def _patte(self, objet, nom, vlans, adresses, ips):
-        return {"objet": objet, "nom": nom, "appareil": objet.get("Device"), "vlans": vlans,
+        return {"objet": objet, "nom": nom, "conteneur": None,
+                "appareil": objet.get("Device"), "vlans": vlans,
                 "mac": objet.get("MAC"), "adresses": adresses, "ips": ips,
                 "noms": list(dict.fromkeys(c for a in adresses for c, _ in self._noms(a))),
                 "usage": (objet.get("Usage") or "").strip() or None}
@@ -581,7 +615,7 @@ class Snapshot:
         self.cpus.sort(key=key)
         self.composants.sort(key=_ordre_composant)
         self.dns.sort(key=key)
-        for obj in self.nodes + self.ips + self.apps:
+        for obj in self.nodes + self.ips + self.containers + self.apps:
             obj.dns.sort(key=key)
         for node in self.nodes:
             # Par nom : on cherche « docker-01 » dans la liste, pas le vmid 101.
@@ -1020,6 +1054,7 @@ class Snapshot:
         for container in self.containers:
             yield container, [container.name, container.get("Service"), container.get("Stack"),
                               container.get("Ports"), container.get("Compose_path"),
+                              container.get("Addresses"),
                               container.image.name if container.image else ""]
         for image in self.images:
             yield image, [image.name, image.get("Repository"), image.get("Registry"),
@@ -1079,13 +1114,14 @@ def _build_queues(snap):
     ip_de_machine = [i for i in snap.ips if not i.perdu and i.sel("Status") != "Free"
                      and (i.sel("Type") or "").lower() not in IP_SANS_MACHINE
                      and not (i.vlan and i.name == (i.vlan.get("gateway") or "").strip())]
-    ip_sans_noeud = [i for i in ip_de_machine if not i.node]
+    ip_sans_noeud = [i for i in ip_de_machine if not i.node and not i.conteneurs]
     # Sans aucun enregistrement relevé (pas de Pi-hole), l'absence de nom ne veut rien dire.
     ip_sans_nom = [i for i in ip_de_machine if not i.noms] if snap.dns else []
     multi_vlan = [n for n in snap.nodes if n.multi_vlan and n.pattes_sans_usage]
-    # Une application posée directement sur une machine est jointe par l'adresse de celle-ci.
+    # Une application posée directement sur une machine, ou servie par un conteneur qui a sa
+    # propre adresse, est jointe par celle-ci.
     apps_sans_acces = [a for a in snap.apps if not any(not d.perdu for d in a.dns)
-                       and not any(n.ips for n in a.vms)]
+                       and not any(x.ips for x in a.vms + a.containers)]
     apps_empty = [a for a in snap.apps if not a.containers and not a.vms]
 
     return [
@@ -1123,7 +1159,7 @@ def _build_queues(snap):
            "un alias existe pour un service : dire lequel",
            "warn", dns("dns-sans-application"), "noms"),
         _q("apps-sans-dns", "Applications sans nom DNS ni adresse IP",
-           "aucun nom DNS lié, et aucune machine liée directement",
+           "aucun nom DNS lié, ni machine liée directement, ni conteneur à adresse propre",
            "warn", apps_sans_acces, "applications"),
         _q("ip-sans-dns", "Adresses IP sans nom d'hôte",
            "aucun enregistrement A ne mène à cette adresse",

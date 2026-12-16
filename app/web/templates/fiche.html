@@ -177,6 +177,8 @@
         {% elif obj.kind == 'container' %}
           {{ rel("Où ça tourne", m.chaine(obj.host) if obj.host) }}
           {{ rel("Stack", m.stack_lien(obj.stack) if obj.stack) }}
+          {{ rel("Adresses", m.liens(obj.ips) if obj.ips) }}
+          {{ rel("DNS", m.liens(obj.dns) if obj.dns) }}
           {{ rel("Image", m.lien(obj.image) if obj.image) }}
           {{ rel("Application", m.liens(obj.apps) if obj.apps) }}
           {{ rel("Vulnérabilités de l'image", m.cve(obj.image) if obj.image) }}
@@ -205,6 +207,7 @@
         {% elif obj.kind == 'ipam' %}
           {{ rel("Nœud", m.chaine(obj.node) if obj.node) }}
           {{ rel("VLAN", m.lien_vlan(obj.vlan) if obj.vlan) }}
+          {{ rel("Conteneur", m.liens(obj.conteneurs) if obj.conteneurs) }}
           {{ rel("Interface", m.liens(obj.interfaces) if obj.interfaces) }}
           {{ rel("DNS", m.liens(obj.dns) if obj.dns) }}
 
@@ -217,6 +220,7 @@
           {{ rel("Cible", m.liens(obj.cibles) if obj.cibles) }}
           {{ rel("Alias", m.liens(obj.alias) if obj.alias) }}
           {{ rel("Adresses", m.liens(obj.ips) if obj.ips) }}
+          {{ rel("Conteneurs", m.liens(obj.conteneurs) if obj.conteneurs) }}
           {{ rel("Machines", m.liens(obj.nodes) if obj.nodes) }}
           {{ rel("Applications", m.liens(obj.apps) if obj.apps) }}
           {% for cle in obj.constats %}{% set q = snap.queue(cle) %}

@@ -199,6 +199,7 @@ FICHE_FIELDS = {
     "container": [
         ("Status", "select"), ("Type", "select"), ("Stack", "text"),
         ("Service", "text"), ("Restart_policy", "select"), ("Ports", "mono"),
+        ("Addresses", "mono"),
         ("Compose_path", "mono"), ("UID", "mono"),
         ("Last_seen", "datetime"), ("Notes", "long"),
     ],

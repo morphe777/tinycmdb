@@ -69,7 +69,7 @@ _NODE = {
 
 _CONTAINER = {
     "UID": AUTO, "Name": AUTO, "Host": AUTO, "Image": AUTO, "Service": AUTO,
-    "Status": AUTO, "Ports": AUTO, "Restart_policy": AUTO, "Last_seen": AUTO,
+    "Status": AUTO, "Ports": AUTO, "Addresses": AUTO, "Restart_policy": AUTO, "Last_seen": AUTO,
     "Stack": AUTO, "Compose_path": AUTO, "Type": AUTO,
     "Notes": MANUEL, "Application - Stack": MANUEL,
 }

@@ -25,7 +25,8 @@ ones the collector will never rewrite.
   backup.
 - **Flags machines in several VLANs**, which can bypass your firewall, until you state what
   each network interface is for.
-- **Keeps an IPAM**, with an occupancy grid for each /24.
+- **Keeps an IPAM**, with an occupancy grid for each /24, including containers that have their
+  own IP address (macvlan, ipvlan).
 - **Audits your local DNS** (Pi-hole v6): names pointing to unknown addresses, broken
   aliases, names nobody uses.
 - **Serves other tools** through a REST API and an MCP server, protected by tokens.

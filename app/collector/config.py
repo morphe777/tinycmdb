@@ -90,9 +90,10 @@ def load():
     cfg.TABLE_CONTAINER = "container" if docker_possible else None
     cfg.TABLE_IMAGES = "image" if docker_possible else None
 
-    # IPAM alimenté uniquement à partir des données Proxmox (IP/MAC des guests).
-    cfg.TABLE_VLAN = "vlan" if cfg.PROXMOX_URL else None
-    cfg.TABLE_IPAM = "ipam" if cfg.PROXMOX_URL else None
+    # IPAM alimenté par Proxmox (guests) et par Docker (conteneurs à adresse propre) : l'un
+    # des deux est toujours configuré.
+    cfg.TABLE_VLAN = "vlan"
+    cfg.TABLE_IPAM = "ipam"
     cfg.TABLE_INTERFACE = "interface" if cfg.PROXMOX_URL else None
 
     if not cfg.PROXMOX_URL and not cfg.DOCKER_HOSTS:

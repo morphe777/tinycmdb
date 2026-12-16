@@ -371,12 +371,41 @@ def run_ipam_pass(client, cfg, node_cache, reseaux):
         except Exception:
             logger.exception("Écriture IPAM '%s' (%s) en échec, IP suivante", ip, name)
 
+    # Les adresses propres des conteneurs sont tenues par la passe Docker : elles vivent aussi
+    # longtemps que le conteneur qui les porte.
+    for row in client.fetch_all("container"):
+        seen_addresses.update(_adresses_texte(row.get("Addresses")))
+
     client.delete_missing(
         ipam_cache, cfg.TABLE_IPAM, seen_addresses, cfg.RETIRE_GRACE_HOURS,
         last_seen_field="Last_seen", manual_gate_field="Source",
     )
 
     _enrich_manual_ipam(client, cfg, networks)
+
+
+def _ecrire_ips_conteneur(client, cfg, ipam_cache, networks, occupees, conteneur, reseaux):
+    """Adresses propres d'un conteneur -> IPAM. Sans nœud : c'est le conteneur qui la porte,
+    et la console fait le lien par l'adresse. `reseaux` : ce que Docker vient d'en dire ; un
+    conteneur arrêté garde ses dernières adresses connues, qui restent les siennes."""
+    details = {r["ip"]: r for r in reseaux or []}
+    for ip in _adresses_texte(conteneur.get("Addresses")):
+        if ip in occupees:
+            continue  # déjà donnée par Proxmox à une machine
+        vu = details.get(ip, {})
+        vlan_id = _match_vlan(ip, networks)
+        client.upsert(
+            ipam_cache, cfg.TABLE_IPAM, "Address", ip, _drop_none({
+                "Node": [], "MAC": vu.get("mac"), "VLAN": [vlan_id] if vlan_id else [],
+                "Status": "Used", "Type": "Static" if vu.get("fixe") else None,
+                "IP_int": int(ipaddress.ip_address(ip)), "Vendor": oui.lookup(vu.get("mac")),
+            }),
+            manual_gate_field="Source", auto_label="Auto", last_seen_field="Last_seen",
+        )
+
+
+def _adresses_texte(texte):
+    return [a.strip() for a in (texte or "").split(",") if a.strip()]
 
 
 def _enrich_manual_ipam(client, cfg, networks):
@@ -600,6 +629,10 @@ def run_container_pass(client, cfg, node_cache):
     image_cache = client.build_cache(cfg.TABLE_IMAGES, "Reference")
     container_cache = client.build_cache(cfg.TABLE_CONTAINER, "UID")
 
+    networks = _load_vlan_networks(client, cfg.TABLE_VLAN)
+    ipam_cache = client.build_cache(cfg.TABLE_IPAM, "Address")
+    occupees = {ip for row in client.fetch_all("interface")
+                for ip in _adresses_texte(row.get("Addresses"))}
     ci_nodes = _ci_node_index(node_cache)
     seen_containers = set()
     seen_images = set()
@@ -638,12 +671,19 @@ def run_container_pass(client, cfg, node_cache):
                 container_fields = dict(c["fields"])
                 container_fields["Host"] = [host_row["id"]] if host_row else []
                 container_fields["Image"] = [image_row["id"]]
+                if c["reseaux"] is not None:
+                    # Dans un VLAN du référentiel : le conteneur est présent sur le réseau
+                    # local. Les autres adresses sont internes à Docker.
+                    container_fields["Addresses"] = ", ".join(sorted(
+                        r["ip"] for r in c["reseaux"] if _match_vlan(r["ip"], networks)))
                 # `Application` n'est jamais touchée ici : lien 100% manuel désormais.
-                client.upsert(
+                container_row, _ = client.upsert(
                     container_cache, cfg.TABLE_CONTAINER, "UID", uid, container_fields,
                     last_seen_field="Last_seen",
                 )
                 seen_containers.add(uid)
+                _ecrire_ips_conteneur(client, cfg, ipam_cache, networks, occupees, container_row,
+                                      c["reseaux"])
             except Exception:
                 # un conteneur en échec (ex. valeur refusée par la base) ne doit pas
                 # empêcher les autres d'être traités, ni faire planter tout le collecteur
