@@ -47,6 +47,14 @@ MAX_LONG = 4000
 # lien sur lequel on clique soi-même reste du code qu'on exécute soi-même.
 SCHEMES_URL = ("http://", "https://")
 
+# Une documentation vit aussi hors du web : note Obsidian, partage SMB, dépôt SFTP. Ces
+# champs acceptent donc tout protocole, sauf ceux que le navigateur exécute ou affiche
+# comme une page. Le motif est strict sur le schéma : un navigateur ignore les tabulations
+# et retours à la ligne qu'on y glisserait (`java\tscript:`).
+CHAMPS_TOUT_PROTOCOLE = {"Doc"}
+SCHEME = re.compile(r"([a-z][a-z0-9+.-]*)://\S", re.IGNORECASE)
+SCHEMES_INTERDITS = {"javascript", "vbscript", "data", "blob"}
+
 Changement = namedtuple("Changement", "champ avant apres")
 
 
@@ -676,7 +684,14 @@ def _valider(snap, kind, champ, widget, brut, multiples):
     if widget == "url":
         if not texte:
             return None
-        if not texte.lower().startswith(SCHEMES_URL):
+        if champ in CHAMPS_TOUT_PROTOCOLE:
+            trouve = SCHEME.match(texte)
+            if not trouve:
+                raise EcritureRefusee(f"{libelle} : l'adresse doit commencer par un protocole "
+                                      "(https://, obsidian://, smb://, sftp://…)")
+            if trouve.group(1).lower() in SCHEMES_INTERDITS:
+                raise EcritureRefusee(f"{libelle} : protocole {trouve.group(1)}:// refusé")
+        elif not texte.lower().startswith(SCHEMES_URL):
             raise EcritureRefusee(f"{libelle} : l'adresse doit commencer par http:// ou https://")
         if len(texte) > MAX_TEXTE:
             raise EcritureRefusee(f"{libelle} : adresse trop longue")

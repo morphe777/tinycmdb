@@ -240,6 +240,9 @@ base, des sauvegardes, des sources).
 - nombre : entier ;
 - case à cocher : `true` / `false` ;
 - date : `"AAAA-MM-JJ"` ;
+- adresse : `http://` ou `https://`. `Doc` accepte aussi tout autre protocole
+  (`obsidian://`, `smb://`, `ftp://`, `sftp://`, `file://`…), sauf `javascript`,
+  `vbscript`, `data` et `blob` ; 255 caractères au maximum ;
 - liste à un choix : le libellé exact d'une option existante (`"High"`) ;
 - liste à plusieurs choix : liste de libellés (`["Docker", "Backup"]`) — elle
   **remplace** la liste actuelle, n'ajoute pas ;

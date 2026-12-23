@@ -294,7 +294,8 @@
            inputmode="numeric" value="{{ c.valeur if c.valeur is not none else '' }}">
 
   {% elif c.widget == 'url' %}
-    <input id="{{ cid }}" name="{{ nom }}" type="url" placeholder="https://…"
+    <input id="{{ cid }}" name="{{ nom }}" type="url"
+           placeholder="{{ 'https://…, obsidian://…, smb://…' if c.champ == 'Doc' else 'https://…' }}"
            value="{{ c.valeur or '' }}">
 
   {% elif c.widget == 'date' %}

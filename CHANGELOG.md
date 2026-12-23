@@ -2,6 +2,14 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https://semver.org).
 
+## [0.13.1] - 2026-12-23
+
+### Changed
+
+- The Doc field (applications, processors, components) accepts links of any protocol, such as
+  `obsidian://`, `smb://`, `ftp://` or `sftp://`, not only `http://` and `https://`. Protocols a
+  browser would execute (`javascript:`, `data:`…) are still refused.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added
