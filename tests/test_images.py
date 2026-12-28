@@ -1,6 +1,7 @@
 """Images : empreinte, mises à jour vues par Cup, compteurs de CVE (collector/main.py)."""
 
 import pytest
+
 from conftest import FauxDocker
 
 LATEST = "demo/outil:latest"
@@ -29,16 +30,95 @@ def image(depot):
     return ligne
 
 
-def test_meme_image_sur_deux_hotes_ne_change_pas_a_chaque_passage(depot, collecteur, cup):
-    h1, h2 = FauxDocker(a={"image": LATEST}), FauxDocker(b={"image": LATEST, "empreinte": "b"})
+def images(depot):
+    """{empreinte (une lettre): ligne}"""
+    return {(ligne["Digest_local"] or ":?").split(":")[1][0]: ligne for ligne in depot.lignes("image")}
+
+
+def portee(depot):
+    """{conteneur: empreinte de l'image à laquelle il est rattaché}"""
+    par_id = {ligne["id"]: lettre for lettre, ligne in images(depot).items()}
+    return {c["Name"]: par_id[c["Image"][0]["id"]] for c in depot.lignes("container")}
+
+
+A, B = {"image": LATEST}, {"image": LATEST, "empreinte": "b"}
+
+
+def test_deux_versions_deployees_font_deux_images(depot, collecteur, cup):
+    """Chacune avec ses conteneurs et sa propre alerte de mise à jour."""
+    h1, h2 = FauxDocker(a=A), FauxDocker(b=B)
     collecteur.docker(hote1=h1, hote2=h2)
+    assert {k: i["Reference"] for k, i in images(depot).items()} == {
+        "a": LATEST, "b": f"{LATEST}@sha256:" + "b" * 64}
+    assert portee(depot) == {"a": "a", "b": "b"}
     avant = len(depot.journal(limite=500))
-    cibles = collecteur.docker(hote1=h1, hote2=h2)
+    cibles = collecteur.docker(hote2=h2, hote1=h1)  # l'ordre de lecture n'y change rien
     assert len(depot.journal(limite=500)) == avant
-    # À jour sur un hôte, en retard sur l'autre : l'image est à mettre à jour.
-    for en_retard in ("hote1", "hote2"):
-        appels = cup(cibles, lambda refs, socket: {r: en_retard in socket for r in refs})
-        assert len(appels) == 2 and image(depot)["Update_available"] is True
+    appels = cup(cibles, lambda refs, socket: {r: "hote1" in socket for r in refs})
+    assert appels == [(f"tcp://{h}.example.test:2375", [LATEST]) for h in ("hote2", "hote1")]
+    assert {k: i["Update_available"] for k, i in images(depot).items()} == {"a": True, "b": False}
+
+
+def test_meme_version_sur_deux_hotes_une_seule_image(depot, collecteur, cup):
+    cibles = collecteur.docker(hote1=FauxDocker(a=A), hote2=FauxDocker(b=A))
+    assert image(depot)["Reference"] == LATEST
+    for en_retard in ("hote1", "hote2"):  # un hôte peut répondre autrement que l'autre
+        cup(cibles, lambda refs, socket, h=en_retard: {r: h in socket for r in refs})
+        assert image(depot)["Update_available"] is True
+
+
+def test_deux_versions_sur_le_meme_hote(depot, collecteur, cup):
+    """Image retirée et un seul des deux conteneurs recréé."""
+    ancien = {"image": "sha256:" + "c" * 64, "demandee": LATEST}
+    cibles = collecteur.docker(hote1=FauxDocker(ancien=ancien, neuf=B))
+    assert portee(depot) == {"ancien": "a", "neuf": "b"}
+    cup(cibles, lambda refs, socket: dict.fromkeys(refs, False))
+    assert {k: i["Update_available"] for k, i in images(depot).items()} == {"a": True, "b": False}
+
+
+def test_tag_versionne_en_deux_versions_verifie_une_fois(depot, collecteur, cup):
+    cibles = collecteur.docker(h1=FauxDocker(a={"image": "demo/outil:1.0"}),
+                               h2=FauxDocker(b={"image": "demo/outil:1.0", "empreinte": "b"}))
+    assert cup(cibles, lambda refs, socket: dict.fromkeys(refs, True)) == [(None, ["demo/outil:1.0"])]
+    assert [i["Update_available"] for i in depot.lignes("image")] == [True, True]
+
+
+def test_versions_reunies_une_seule_image_avec_ses_cve_et_ses_notes(depot, collecteur, horloge):
+    """L'hôte en retard rattrape l'autre : la ligne d'origine reste, avec ce qui était connu."""
+    collecteur.docker(hote1=FauxDocker(a=A), hote2=FauxDocker(b=B))
+    avant = images(depot)
+    depot.modifier("image", avant["a"]["id"], {"CVE_critical": 9, "Last_scan": "2026-01-01"})
+    depot.modifier("image", avant["b"]["id"], {"CVE_critical": 2, "Last_scan": "2026-01-02", "Notes": "à garder"})
+    for _ in range(80):
+        collecteur.docker(hote1=FauxDocker(a=B), hote2=FauxDocker(b=B))
+        horloge.avancer(hours=1)
+    ligne = image(depot)
+    assert (ligne["id"], ligne["Reference"], ligne["CVE_critical"], ligne["Last_scan"], ligne["Notes"]) \
+        == (avant["a"]["id"], LATEST, 2, "2026-01-02", "à garder")
+    assert portee(depot) == {"a": "b", "b": "b"}
+
+
+def test_hote_supprime_sa_version_part_en_72_h(depot, collecteur, horloge):
+    collecteur.docker(hote1=FauxDocker(a=A), hote2=FauxDocker(b=B))
+    depot.modifier("image", images(depot)["b"]["id"], {"CVE_critical": 2, "Notes": "à garder"})
+    for _ in range(80):
+        collecteur.docker(hote2=FauxDocker(b=B))
+        horloge.avancer(hours=1)
+    assert (image(depot)["Reference"], image(depot)["CVE_critical"], image(depot)["Notes"]) == (LATEST, 2, "à garder")
+
+
+def test_nom_court_d_une_seconde_version(depot, collecteur, instantane):
+    collecteur.docker(hote1=FauxDocker(a=A), hote2=FauxDocker(b=B))
+    assert {i.name for i in instantane().images} == {LATEST, f"{LATEST}@sha256:" + "b" * 12}
+
+
+@pytest.mark.parametrize("tag, socket", [
+    ("latest-pg17", "tcp://hote.example.test:2375"), ("ihm-latest", "tcp://hote.example.test:2375"),
+    ("17-alpine", None), ("v1.2-latestfix", None)])
+def test_variante_de_latest_comparee_par_empreinte(depot, collecteur, cup, tag, socket):
+    """`latest-pg17` est à jour : proposer `latest-pg18` serait changer de PostgreSQL."""
+    cibles = collecteur.docker(hote=FauxDocker(a={"image": f"demo/base:{tag}"}))
+    assert cup(cibles, lambda refs, s: dict.fromkeys(refs, False)) == [(socket, [f"demo/base:{tag}"])]
 
 
 def test_d61_cve_videes_quand_l_empreinte_change(depot, collecteur):
@@ -56,11 +136,13 @@ def test_d61_cve_videes_quand_l_empreinte_change(depot, collecteur):
 def test_d61_hote_eteint_ne_change_ni_l_empreinte_ni_les_cve(depot, collecteur, eteint):
     hotes = {"hote1": FauxDocker(a={"image": LATEST}), "hote2": FauxDocker(b={"image": LATEST, "empreinte": "b"})}
     collecteur.docker(**hotes)
-    empreinte = image(depot)["Digest_local"]
-    depot.modifier("image", image(depot)["id"], {"CVE_critical": 4})
+    avant = images(depot)
+    for ligne in avant.values():
+        depot.modifier("image", ligne["id"], {"CVE_critical": 4})
     for service in (None, hotes[eteint]):
         collecteur.docker(**{**hotes, eteint: service})
-        assert (image(depot)["Digest_local"], image(depot)["CVE_critical"]) == (empreinte, 4)
+        assert {k: (i["id"], i["Reference"], i["CVE_critical"]) for k, i in images(depot).items()} \
+            == {k: (i["id"], i["Reference"], 4) for k, i in avant.items()}
 
 
 @pytest.mark.parametrize("version", ["7.0.14", "v26.09.3-ls301", None])
@@ -139,3 +221,38 @@ def test_empreinte_prise_sur_l_hote_qui_en_a_une(depot, collecteur):
     chargee = lambda m, chemin, p: (200, {"RepoDigests": []}) if chemin.startswith("/images/") else docker(m, chemin, p)
     collecteur.docker(hote1=chargee, hote2=FauxDocker(b={"image": LATEST}))
     assert image(depot)["Digest_local"] == "sha256:" + "a" * 64
+
+
+def test_detail_d_image_illisible_garde_l_image_du_conteneur(depot, collecteur, monkeypatch):
+    hotes = {"hote1": FauxDocker(a=A), "hote2": FauxDocker(b=B)}
+    collecteur.docker(**hotes)
+    avant = len(depot.journal(limite=500))
+    from collector.sources import docker
+    monkeypatch.setattr(docker, "_fetch_image", lambda *a: (None, None))
+    collecteur.docker(**hotes)
+    assert portee(depot) == {"a": "a", "b": "b"} and len(depot.journal(limite=500)) == avant
+
+
+def test_mise_a_jour_d_un_hote_ne_deplace_pas_l_autre(depot, collecteur):
+    collecteur.docker(hote1=FauxDocker(a=A), hote2=FauxDocker(b=B))
+    avant = images(depot)
+    depot.modifier("image", avant["a"]["id"], {"CVE_critical": 9})
+    collecteur.docker(hote2=FauxDocker(b=B), hote1=FauxDocker(a={**A, "empreinte": "c"}))
+    apres = images(depot)
+    assert (apres["c"]["id"], apres["b"]["id"]) == (avant["a"]["id"], avant["b"]["id"])
+    assert apres["c"]["CVE_critical"] is None and portee(depot) == {"a": "c", "b": "b"}
+
+
+def test_reference_a_empreinte_fixe_reste_une_seule_image(depot, collecteur):
+    fixe = "demo/outil@sha256:" + "a" * 64
+    collecteur.docker(hote1=FauxDocker(a={"image": fixe}), hote2=FauxDocker(b={"image": fixe, "empreinte": "b"}))
+    assert image(depot)["Reference"] == fixe
+
+
+def test_trivy_analyse_chaque_version(depot, collecteur, monkeypatch):
+    collecteur.docker(hote1=FauxDocker(a=A), hote2=FauxDocker(b=B))
+    vus = []
+    monkeypatch.setattr(collecteur.main.trivy_source, "collect", lambda ref, cache: vus.append(ref))
+    collecteur.cfg.TRIVY_ENABLED, collecteur.cfg.TRIVY_CACHE_DIR = True, "/nonexistent"
+    collecteur.main.run_trivy_pass(collecteur.stockage, collecteur.cfg)
+    assert sorted(vus) == ["demo/outil@sha256:" + x * 64 for x in "ab"]

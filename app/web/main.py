@@ -20,19 +20,16 @@ import logging
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.exception_handlers import (http_exception_handler,
-                                        request_validation_exception_handler)
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from cmdb import modele
-from cmdb.depot import PARIS, BaseInaccessible
 from markupsafe import Markup, escape
 from starlette.datastructures import FormData
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -40,6 +37,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import signaux
 import version
+from cmdb import modele
+from cmdb.depot import PARIS, BaseInaccessible
 
 from . import admin, api, config, ecriture, mcp_serveur, schema, store
 
@@ -137,8 +136,8 @@ def _fmt_age(value):
     if isinstance(value, (int, float)):
         # Le collecteur publie son état en secondes epoch (JSON n'a pas de type date) ;
         # tout le reste de la console manipule des datetime.
-        value = datetime.fromtimestamp(value, timezone.utc)
-    seconds = (datetime.now(timezone.utc) - value).total_seconds()
+        value = datetime.fromtimestamp(value, UTC)
+    seconds = (datetime.now(UTC) - value).total_seconds()
     if seconds < 90:
         return "à l'instant"
     if seconds < 5400:
@@ -591,6 +590,22 @@ def recherche(request: Request, q: str = Query("")):
     trouves = snap.search(q)
     return render(request, "recherche.html", snap, q=q, results=trouves[:store.MAX_RESULTATS],
                   total=len(trouves))
+
+
+# Résultats montrés par catégorie dans la recherche rapide : le reste est sur la page entière.
+RAPIDE_PAR_CATEGORIE = 6
+
+
+@app.get("/recherche/rapide")
+def recherche_rapide(request: Request, q: str = Query("")):
+    """Le contenu de la fenêtre ⌘K, sans la page autour. La catégorie du meilleur résultat vient
+    en premier."""
+    snap = snapshot()
+    categories: dict = {}
+    for objet in snap.search(q):
+        categories.setdefault(objet.kind, []).append(objet)
+    return render(request, "recherche_rapide.html", snap, q=q, categories=categories,
+                  montres=RAPIDE_PAR_CATEGORIE)
 
 
 # Combien de temps le journal reste affiché après la fin de la collecte qui l'a fait

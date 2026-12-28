@@ -38,8 +38,9 @@ from contextlib import contextmanager
 from datetime import date
 from urllib.parse import urlsplit
 
-from cmdb.depot import ErreurDonnee, ip_entier
 from starlette.datastructures import FormData
+
+from cmdb.depot import ErreurDonnee, ip_entier
 
 from . import schema
 

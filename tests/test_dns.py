@@ -3,6 +3,7 @@
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+
 from conftest import FauxPihole
 
 A = "198.18.20.11 vm-a.example.test"

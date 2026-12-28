@@ -368,8 +368,9 @@ class Console:
 def console(tmp_path, horloge, monkeypatch):
     """La console entière sur une base vide. `web.main` lit sa configuration à l'import : il
     est rechargé pour chaque test."""
-    import signaux
     from fastapi.testclient import TestClient
+
+    import signaux
     chemin = tmp_path / "console.db"
     monkeypatch.setenv("TINYCMDB_DB", str(chemin))
     monkeypatch.setenv("WEB_FAVICON_DISCOVERY", "false")

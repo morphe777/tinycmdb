@@ -171,8 +171,8 @@ cd .. && docker compose start
 
 ## Updating
 
-Images are published for `amd64` and `arm64` on `ghcr.io/morphe777/tinycmdb` and Docker
-Hub. The compose files follow `latest`. Read the [changelog](CHANGELOG.md), take a backup
+Images are published for `amd64` and `arm64` on `ghcr.io/morphe777/tinycmdb`. The
+compose files follow `latest`. Read the [changelog](CHANGELOG.md), take a backup
 (*Administration → Sauvegardes*), since schema changes are applied at startup, then:
 
 ```bash
@@ -195,6 +195,7 @@ Run the tests, with invented data and no network access:
 ```bash
 python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m playwright install chromium           # optional: browser tests
+.venv/bin/ruff check app tests && .venv/bin/mypy app      # both run before each publication
 .venv/bin/python -m pytest tests
 ```
 

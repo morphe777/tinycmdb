@@ -1,6 +1,7 @@
 """IPAM, interfaces et alerte multi-VLAN : collector/main.py, web/store.py."""
 
 import pytest
+
 from conftest import FauxDocker, FauxPihole, machine
 
 MAC1, MAC2 = "02:00:00:00:00:01", "02:00:00:00:00:02"

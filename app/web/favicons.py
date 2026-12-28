@@ -149,8 +149,8 @@ class FaviconResolver:
                 return None
             html = resp.raw.read(_MAX_HTML, decode_content=True).decode("utf-8", "replace")
             return self._meilleur_lien(html, url)
-        except Exception as exc:
-            logger.debug("Icône introuvable pour %s : %s", origin, exc)
+        except Exception:
+            logger.debug("Icône introuvable pour %s", origin, exc_info=True)
             return None
 
     @staticmethod

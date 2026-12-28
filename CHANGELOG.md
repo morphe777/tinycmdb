@@ -2,6 +2,28 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com).
 
+## [1.1.0] - 2026-12-28
+
+No schema change.
+
+### Added
+
+- Quick search: ⌘K (Ctrl+K outside macOS) opens a small window in the middle of the screen, with
+  results grouped by category. Arrow keys, Enter and Escape work as expected.
+- API and MCP: container lists give the host of each container (`hote`).
+
+### Changed
+
+- An image running in two versions on two hosts is now two images, each with its own CVEs and
+  update alert. The second one carries its digest in `Reference`. They become one again as
+  soon as the hosts run the same version.
+
+### Fixed
+
+- Variants of `latest`, such as `latest-pg17`, are compared by digest: no more false alert
+  suggesting another variant (`latest-pg18`).
+- README: images are published on GHCR only.
+
 ## [1.0.0] - 2026-12-28
 
 Schema change, applied at startup: two new columns on containers (migration 010).

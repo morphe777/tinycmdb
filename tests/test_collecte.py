@@ -1,6 +1,7 @@
 """Réconciliation : ce que le collecteur écrit, protège et supprime (collector/stockage.py)."""
 
 import pytest
+
 from conftest import FauxDocker, machine
 
 CARTE = {"net0": "virtio=02:00:00:00:00:01,bridge=vmbr0,tag=20"}

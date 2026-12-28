@@ -6,12 +6,13 @@ formulaires de l'interface (`ecriture.py`). Les règles ne sont donc pas réécr
 une saisie JSON est traduite en formulaire, puis confiée au même rédacteur.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+
+from starlette.datastructures import FormData
 
 from cmdb import modele
 from cmdb.depot import PARIS
-from starlette.datastructures import FormData
 
 from . import ecriture, schema, store
 
@@ -187,8 +188,10 @@ def objet(snap, obj):
 
 
 def ligne_liste(snap, obj, vides=True, choisis=None):
-    """Forme courte, pour une liste : le résumé et les champs scalaires."""
-    return {**resume(obj), "champs": champs_de(snap, obj, vides=vides, choisis=choisis)}
+    """Forme courte, pour une liste : le résumé et les champs scalaires. Un conteneur dit aussi
+    son hôte : son nom se répète souvent d'un hôte à l'autre."""
+    hote = {"hote": obj.host.name if obj.host else None} if obj.kind == "container" else {}
+    return {**resume(obj), **hote, "champs": champs_de(snap, obj, vides=vides, choisis=choisis)}
 
 
 # Comparaisons admises dans un filtre structuré : `{"RAM_Gb": ">=16"}`.
@@ -455,13 +458,13 @@ def journal(depot, type_public=None, ident=None, acteur=None, limite=50, depuis=
         raise Introuvable("`id` et `avant_id` : identifiant hors limites")
     if depuis:
         try:
-            moment = datetime.fromisoformat(str(depuis).replace("Z", "+00:00"))
+            moment = datetime.fromisoformat(str(depuis))
         except ValueError:
             raise Introuvable(f"`depuis` : date ISO 8601 attendue (« 2026-11-17 » ou "
                               f"« 2026-11-17T08:00:00Z »), « {depuis} » reçu")
         try:
             depuis = (moment if moment.tzinfo else moment.replace(tzinfo=PARIS)).astimezone(
-                timezone.utc).isoformat()
+                UTC).isoformat()
         except OverflowError:
             raise Introuvable(f"`depuis` : date hors limites, « {depuis} » reçu") from None
     entrees = depot.journal(limite=max(1, min(limite, 500)), kind=kind, ident=ident,
@@ -603,4 +606,4 @@ def rattacher_stack(snap, redacteur, st, applications, acteur):
 
 
 def horodatage():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()

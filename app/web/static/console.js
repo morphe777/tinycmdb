@@ -676,3 +676,106 @@
   setInterval(verifier, 5 * 60 * 1000);
   document.addEventListener("visibilitychange", verifier);
 })();
+
+// ---------------------------------------------------------------- recherche rapide
+// ⌘K sur Mac, Ctrl+K ailleurs. Les flèches choisissent, Entrée ouvre, Échap ferme.
+(function () {
+  var barre = document.querySelector("form.recherche");
+  if (!barre || !window.fetch || typeof HTMLDialogElement !== "function") { return; }
+  var mac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+  var bouton = document.createElement("button");
+  bouton.type = "button";
+  bouton.className = "recherche-raccourci";
+  bouton.textContent = mac ? "⌘K" : "Ctrl K";
+  bouton.setAttribute("aria-label", "Recherche rapide");
+  bouton.setAttribute("aria-keyshortcuts", mac ? "Meta+K" : "Control+K");
+  bouton.addEventListener("click", ouvrir);
+  barre.appendChild(bouton);
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key.toLowerCase() !== "k" || !(mac ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey) { return; }
+    e.preventDefault();
+    // Par-dessus une saisie en cours, elle ferait quitter la page sans l'enregistrer.
+    if (!document.querySelector("dialog[open]")) { ouvrir(); }
+  });
+
+  function ouvrir() {
+    var boite = document.createElement("dialog");
+    boite.className = "dialogue rapide";
+    boite.setAttribute("aria-label", "Recherche rapide");
+    boite.innerHTML = '<input type="text" role="combobox" aria-expanded="false" aria-autocomplete="list"'
+      + ' aria-controls="rapide-liste" aria-label="Rechercher dans tout l\'inventaire" autocomplete="off"'
+      + ' autocapitalize="off" spellcheck="false" placeholder="Rechercher…">'
+      + '<div class="rapide-resultats" aria-live="polite"></div>';
+    var champ = boite.querySelector("input");
+    var zone = boite.querySelector(".rapide-resultats");
+    var minuterie = null;
+    var affichee = "";        // la recherche dont les résultats sont à l'écran
+    var entree = false;       // Entrée frappée avant l'arrivée de la réponse
+
+    function options() { return Array.from(zone.querySelectorAll('[role="option"]')); }
+    function choisie() { return zone.querySelector('[aria-selected="true"]'); }
+    function choisir(option) {
+      var avant = choisie();
+      if (avant) { avant.setAttribute("aria-selected", "false"); }
+      champ.setAttribute("aria-expanded", String(Boolean(option)));
+      if (!option) { champ.removeAttribute("aria-activedescendant"); return; }
+      option.setAttribute("aria-selected", "true");
+      champ.setAttribute("aria-activedescendant", option.id);
+    }
+    function montrer(html, texte) {
+      zone.innerHTML = html;
+      zone.scrollTop = 0;
+      affichee = texte;
+      choisir(options()[0]);
+      if (entree && choisie()) { choisie().click(); }
+      entree = false;
+    }
+    function chercher() {
+      var texte = champ.value.trim();
+      if (texte === affichee) { return; }
+      if (texte.length < 2) { montrer("", texte); return; }
+      fetch("/recherche/rapide?q=" + encodeURIComponent(texte)).then(function (r) {
+        return r.ok ? r.text() : Promise.reject(r.status);
+      }).then(function (html) {
+        // Une réponse lente à une frappe dépassée ne remplace pas la bonne.
+        if (champ.value.trim() === texte) { montrer(html, texte); }
+      }).catch(function () {
+        if (champ.value.trim() !== texte) { return; }
+        montrer('<p class="rapide-rien">Recherche indisponible : la console ne répond pas.</p>', "");
+      });
+    }
+
+    champ.addEventListener("input", function () {
+      entree = false;
+      clearTimeout(minuterie);
+      minuterie = setTimeout(chercher, 120);
+    });
+    champ.addEventListener("keydown", function (e) {
+      if (e.isComposing) { return; }
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (champ.value.trim() !== affichee) { entree = true; }
+        else if (choisie()) { choisie().click(); }
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        var toutes = options();
+        if (!toutes.length) { return; }
+        var rang = toutes.indexOf(choisie()) + (e.key === "ArrowDown" ? 1 : -1);
+        var suivante = toutes[(rang + toutes.length) % toutes.length];
+        choisir(suivante);
+        suivante.scrollIntoView({ block: "nearest" });
+      }
+    });
+    zone.addEventListener("mousemove", function (e) {
+      var option = e.target.closest('[role="option"]');
+      if (option && option !== choisie()) { choisir(option); }
+    });
+    boite.addEventListener("click", function (e) { if (e.target === boite) { boite.close(); } });
+    boite.addEventListener("close", function () { clearTimeout(minuterie); boite.remove(); });
+    document.body.appendChild(boite);
+    boite.showModal();
+    champ.focus();
+  }
+})();

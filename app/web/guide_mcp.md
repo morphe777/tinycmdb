@@ -120,8 +120,11 @@ ne retient que les images où `CVE_critical_fixable` dépasse zéro, la plus cha
 qui tourne contre le `latest` du registre. La réponse est fiable, mais `Available_version`
 reste vide. Un `Update_available` vrai sans `Available_version` veut donc dire « une version
 plus récente existe, sans nom connu », ou « elle est déjà tirée, le conteneur est à recréer ».
-Présente sur plusieurs hôtes, une image est à mettre à jour dès que l'un d'eux est en retard ;
-son empreinte et ses CVE sont celles d'une des versions qui tournent.
+Les variantes de `latest` (`latest-pg17`) sont comparées de la même façon : jamais vers une
+autre variante. Une image qui tourne en deux versions sur deux hôtes fait deux `image`, chacune
+avec son empreinte, ses CVE et sa mise à jour ; la seconde porte son empreinte dans sa
+`Reference` (`outil:latest@sha256:…`). Même `Repository` et même `Tag` : ce sont deux versions
+de la même image, donc un hôte en retard sur l'autre.
 Un tag figé portant un suffixe de construction (`-ls301`) n'est pas vérifiable : Cup le
 déclare à jour quoi qu'il arrive.
 
@@ -207,7 +210,7 @@ par Proxmox n'expose que `Roles`, `Criticality`, `notes` et `Application` (plus
 1. **Trouver** : `rechercher` (nom, IP, MAC, port, chemin de compose, OS, processeur,
    composant…) renvoie au plus 60 références `{type, id, nom}` et le `total` (par l'API,
    l'en-tête `X-Total-Count`). Pour interroger un type,
-   `lister` avec `filtres` : `lister("noeud", filtres={"Arch": "arm64"})`,
+   `lister` avec `filtres` (un conteneur y porte son `hote`) : `lister("noeud", filtres={"Arch": "arm64"})`,
    `lister("composant", filtres={"Category": "Disk", "Wearout": ">=50"})`,
    `lister("noeud", filtres={"Type": "Physical", "BIOS": null})` (BIOS non renseigné).
    `champs=[…]` restreint la réponse ; les champs vides sont omis par défaut.

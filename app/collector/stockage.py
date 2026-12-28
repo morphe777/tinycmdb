@@ -19,7 +19,7 @@ pendant ce temps bloquerait la console pendant des minutes.
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from cmdb.depot import CLE_CYCLE, CLE_REPRISE
 
@@ -45,7 +45,7 @@ class Stockage:
     def horodater(self, cle=CLE_CYCLE):
         """Signe de vie du collecteur, à chaque cycle ; ou date d'une passe (CLE_CONTENEURS)."""
         try:
-            self.depot.definir_parametre(cle, datetime.now(timezone.utc).isoformat(), None)
+            self.depot.definir_parametre(cle, datetime.now(UTC).isoformat(), None)
         except Exception:  # base verrouillée, disque plein : la collecte continue (règle 8)
             logger.exception("Signe de vie du collecteur non enregistré")
 
@@ -57,7 +57,7 @@ class Stockage:
         Seul son propre arrêt compte : une source muette pendant qu'il tourne finit bien en
         disparition, quel que soit le nombre de redémarrages. L'instant est gardé en base, un
         second redémarrage ne l'oublie pas."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         dernier = self.depot.parametre(CLE_CYCLE)
         if dernier:
             arret = (now - datetime.fromisoformat(dernier)).total_seconds() / 3600
@@ -110,7 +110,7 @@ class Stockage:
         éteint, VM arrêtée, Pi-hole muet) : ne pas voir n'est pas constater une absence. Leur
         `Last_seen` veut dire « vue, ou tenue » ; ni le sursis ni la suppression ne s'y
         trompent."""
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         try:
             with self.depot.transaction():
                 for row in rows:
@@ -157,7 +157,7 @@ class Stockage:
 
         Retourne (ligne, a_ete_cree).
         """
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         existing = cache.get(key_value)
 
         if existing is not None:
@@ -197,7 +197,7 @@ class Stockage:
         vraie disparition, pas mise en attente. Les lignes `manual_gate_field=manual` restent
         protégées indéfiniment.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         for key, row in list(cache.items()):
             if key in seen_keys:
                 continue
@@ -207,7 +207,7 @@ class Stockage:
             last_seen = row.get(last_seen_field)
             if not last_seen:
                 continue
-            seen_at = datetime.fromisoformat(last_seen.replace("Z", "+00:00"))
+            seen_at = datetime.fromisoformat(last_seen)
             if self.reprise:
                 seen_at = max(seen_at, self.reprise)
             age_hours = (now - seen_at).total_seconds() / 3600

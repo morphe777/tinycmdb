@@ -8,7 +8,7 @@ Une carte se lit des deux côtés : la configuration dit le pont et le VLAN, mê
 import re
 
 _CARTE = re.compile(r"net\d+")
-_MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", re.I)
+_MAC = re.compile(r"[0-9a-f]{2}(:[0-9a-f]{2}){5}", re.IGNORECASE)
 
 # Réseaux internes des moteurs de conteneurs : ils ne sortent pas de la machine.
 _INTERNES = re.compile(r"(lo\d*|docker.*|br-[0-9a-f]{6,}|veth.*|cni.*|flannel.*|cali.*|podman.*|"
@@ -17,7 +17,7 @@ _MAC_DOCKER = "02:42:"
 
 # Une patte de VLAN montée dans l'invité (`eth0.20`, `vlan20`) partage l'adresse MAC de sa
 # carte, mais c'est une présence de plus dans un autre VLAN : elle a sa propre ligne.
-_SOUS_INTERFACE = re.compile(r".+\.\d+|vlan\d+", re.I)
+_SOUS_INTERFACE = re.compile(r".+\.\d+|vlan\d+", re.IGNORECASE)
 
 
 def _mac(texte):

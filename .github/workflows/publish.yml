@@ -25,12 +25,14 @@ jobs:
       - uses: actions/checkout@v4
 
       # Dans l'image de base du Dockerfile, pour tester avec le même Python que celui qui
-      # tournera. Un test rouge arrête tout avant la publication.
-      - name: Tests
+      # tournera. Une remarque du lint ou du typage, un test rouge : tout s'arrête avant la
+      # publication.
+      - name: Lint, typage et tests
         run: >
           docker run --rm -e CI=true -v "$PWD:/src:ro" -w /src python:3.14-slim
           sh -c "apt-get update -qq && apt-get install -qq -y libatomic1 >/dev/null
           && pip install --quiet --root-user-action=ignore -r requirements-dev.txt
+          && ruff check --no-cache app tests && mypy --cache-dir=/dev/null app
           && python -m playwright install --with-deps chromium >/dev/null
           && python -m pytest tests -q -p no:cacheprovider"
 

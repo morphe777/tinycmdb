@@ -160,6 +160,41 @@ code { font-family: var(--mono); font-size: .88em; }
   background: var(--fond); color: var(--encre);
 }
 
+.recherche { position: relative; }
+.recherche:has(.recherche-raccourci) input { padding-right: 58px; }
+.recherche-raccourci {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%); padding: 2px 6px;
+  font: inherit; font-size: 11px; line-height: 1.4; color: var(--encre-3); cursor: pointer;
+  background: var(--surface-2); border: 1px solid var(--trait); border-radius: 6px;
+}
+.recherche-raccourci:hover { color: var(--encre); }
+
+/* ------------------------------------------------------------------ recherche rapide (⌘K) */
+.dialogue.rapide { width: min(640px, calc(100% - 28px)); margin: 14vh auto auto; padding: 0; overflow: hidden; }
+.dialogue.rapide[open] { display: flex; flex-direction: column; max-height: 70vh; }
+.rapide input {
+  flex: none; font: inherit; font-size: 18px; padding: 16px 20px; border: 0; outline: none;
+  background: transparent; color: var(--encre);
+}
+.rapide-resultats { overflow: auto; border-top: 1px solid var(--trait); padding: 8px; }
+.rapide-resultats:empty { display: none; }
+.rapide h3 {
+  margin: 8px 12px 4px; font-size: 11px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .05em; color: var(--encre-3);
+}
+.rapide h3 span { font-weight: 400; }
+.rapide [role="option"] {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px;
+  color: var(--encre); text-decoration: none;
+}
+.rapide [aria-selected="true"] { background: var(--auto-doux); }
+.rapide-nom { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.rapide .res-meta {
+  flex: 1 1 0; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.rapide-tout { display: block; margin-top: 8px; padding: 8px 12px; font-size: 13px; }
+.rapide-rien { margin: 0; padding: 8px 12px; color: var(--encre-3); font-size: 14px; }
+
 /* ------------------------------------------------------------------ structure */
 main { min-height: 70vh; }
 .page { max-width: 1240px; margin: 0 auto; padding: 30px 22px 60px; }
@@ -754,6 +789,7 @@ a.case:hover { outline: 2px solid var(--encre); outline-offset: 1px; text-decora
 .etat-vide { width: 15px; }
 .etat-perdu svg { stroke: var(--encre-3); }
 .objnom { overflow-wrap: break-word; }
+.tbl-images .objnom, .fiche .objnom { min-width: 0; overflow-wrap: anywhere; }
 .objlink .src { margin-left: 6px; margin-right: 0; }
 .stacklink { display: inline-flex; align-items: center; }
 .objlink .stack-glyphe { margin-right: 6px; }
@@ -1395,6 +1431,8 @@ a.pied-version { color: inherit; }
   .menu-bascule, .theme button, .dialogue-fermer { min-width: 44px; }
   .onglets a, .dialogue-fermer { display: inline-flex; align-items: center; justify-content: center; }
   .page-admin { --h-ligne: 44px; }
+  .recherche-raccourci { display: none; }
+  .rapide [role="option"], .rapide-tout { min-height: 44px; }
   .bascule, .choix label { min-height: 44px; }
   .champ input[type="checkbox"], .ligne-champ input[type="checkbox"], .bascule input[type="checkbox"] { width: 22px; height: 22px; }
   .tbl th .tri-entete { min-height: 44px; }

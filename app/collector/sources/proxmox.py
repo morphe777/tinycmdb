@@ -257,7 +257,7 @@ def _collect_hardware(session, cfg, nodes):
         # fois : celle qui tourne, sinon la première déclarée.
         if not candidats:
             return None
-        return sorted(candidats, key=lambda c: not c[0])[0][1]
+        return min(candidats, key=lambda c: not c[0])[1]
 
     for hv in nodes:
         if hv["type"] != "Physical":

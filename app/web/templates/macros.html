@@ -69,6 +69,23 @@
 {%- endif -%}
 {%- endmacro %}
 
+{# Ce qui distingue un résultat de recherche d'un autre du même nom. #}
+{% macro precision(o) -%}
+{% if o.kind == 'node' %}{{ o.sel('Type') }}{% if o.get('OS') %} · {{ o.get('OS') }}{% endif %}
+  {% if o.ips %} · {{ o.ips|map(attribute='name')|join(', ') }}{% endif %}
+{% elif o.kind == 'container' %}{% if o.host %}sur {{ o.host.name }}{% endif %}
+  {% if o.stack %} · stack {{ o.stack.name }}{% endif %}
+{% elif o.kind == 'image' %}{{ o.get('Registry') or '' }}{% if o.get('Tag') %} · {{ o.get('Tag') }}{% endif %}
+{% elif o.kind == 'ipam' %}{% if o.get('Hostname') %}{{ o.get('Hostname') }}{% endif %}
+  {% if o.get('Vendor') %} · {{ o.get('Vendor') }}{% endif %}
+{% elif o.kind == 'interface' %}{{ o.get('Addresses') or '' }}{% if o.get('Usage') %} · {{ o.get('Usage') }}{% endif %}
+{% elif o.kind == 'dns' %}{{ o.sel('Type') }} · {{ o.get('Target') or '' }}
+{% elif o.kind == 'vlan' %}{{ o.get('subnet') or '' }}
+{% elif o.kind == 'application' %}{{ o.containers|length }} conteneur{{ 's' if o.containers|length > 1 }}
+{% elif o.kind == 'stack' %}{% if o.host %}sur {{ o.host.name }} · {% endif %}{{ o.containers|length }} conteneur{{ 's' if o.containers|length > 1 }}
+{% endif %}
+{%- endmacro %}
+
 {% macro lien(obj) -%}
 <a class="objlink" href="{{ obj.url }}">{{ etat(obj) }}<span class="objnom">{{ obj.name }}</span></a>
 {%- endmacro %}

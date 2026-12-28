@@ -9,6 +9,7 @@ import sys
 import time
 
 import pytest
+
 from conftest import APP, remplir
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -119,6 +120,50 @@ def test_echap_apres_un_refus_ne_perd_pas_la_saisie(page):
     page.wait_for_selector(".alerte-form")
     page.keyboard.press("Escape")
     assert len(questions) == 1 and page.input_value("[name='champ.Notes']") == "longue saisie"
+
+
+@pytest.mark.parametrize("raccourci", ["Control+k", "bouton"])
+def test_recherche_rapide_au_clavier(page, raccourci):
+    """Ouvrir, taper, descendre, valider ; Échap ferme et rend la main au même endroit."""
+    page.goto("/applications")
+    if raccourci == "bouton":
+        page.click("button.recherche-raccourci")
+    else:
+        page.focus("a.bouton[data-nouvelle]")
+        page.keyboard.press(raccourci)
+    boite = page.locator("dialog.rapide[open]")
+    boite.wait_for()
+    centre = boite.evaluate("e => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; }")
+    assert abs(centre - 650) < 10
+    page.keyboard.type("vm")
+    boite.locator("[role=option]").first.wait_for()
+    assert boite.locator("[role=option][aria-selected=true]").count() == 1
+    page.keyboard.press("Escape")
+    boite.wait_for(state="detached")
+    if raccourci == "Control+k":
+        assert page.evaluate("document.activeElement.hasAttribute('data-nouvelle')")
+        page.keyboard.press(raccourci)
+        boite.wait_for()
+        assert page.input_value("dialog.rapide input") == ""
+        page.keyboard.type("vm")
+        boite.locator("[role=option]").first.wait_for()
+        cible = boite.locator("[role=option]").first.get_attribute("href")
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("ArrowUp")
+        page.keyboard.press("Enter")
+        page.wait_for_url("**" + cible)
+
+
+def test_recherche_rapide_derniere_frappe_seule_affichee(page):
+    """Une réponse lente à une frappe précédente ne remplace pas la bonne."""
+    page.route("**/recherche/rapide?q=vm", lambda r: (time.sleep(0.6), r.continue_()))
+    page.goto("/")
+    page.keyboard.press("Control+k")
+    page.fill("dialog.rapide input", "vm")
+    page.wait_for_timeout(250)
+    page.fill("dialog.rapide input", "zzzz")
+    page.wait_for_timeout(1200)
+    assert "Aucune correspondance" in page.inner_text("dialog.rapide")
 
 
 def test_documentation_de_l_api_affichee_sans_reseau_externe(page):

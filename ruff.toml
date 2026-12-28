@@ -1,0 +1,8 @@
+# Règles recommandées de Ruff, sans en désactiver aucune.
+target-version = "py314"
+line-length = 110
+src = ["app", "tests"]
+
+[lint.flake8-bugbear]
+# Appels que FastAPI attend en valeur par défaut d'un paramètre.
+extend-immutable-calls = ["fastapi.Body", "fastapi.Depends", "fastapi.File", "fastapi.Form", "fastapi.Query"]

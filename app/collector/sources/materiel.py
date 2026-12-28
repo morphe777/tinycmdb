@@ -236,8 +236,7 @@ def passthrough(config):
                 if p.startswith("mapping="):
                     correspondances.append(("pci", p[len("mapping="):]))
             premier = parties[0]
-            if premier.startswith("host="):
-                premier = premier[len("host="):]
+            premier = premier.removeprefix("host=")
             if "=" in premier:
                 continue
             for ident in premier.split(";"):
@@ -376,7 +375,7 @@ def composants_pci(hote, appareils, passes):
         puce = principale.get("device_name") or principale.get("device")
         sous_fab = marque(principale.get("subsystem_vendor_name"))
         sous_modele = principale.get("subsystem_device_name")
-        if sous_modele and re.fullmatch(r"(device|subsystem)\s+[0-9a-fx]+", sous_modele, re.I):
+        if sous_modele and re.fullmatch(r"(device|subsystem)\s+[0-9a-fx]+", sous_modele, re.IGNORECASE):
             sous_modele = None
         groupe = principale.get("iommugroup")
         amorce = {

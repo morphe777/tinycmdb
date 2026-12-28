@@ -77,3 +77,13 @@ def test_d17_etat_ne_donne_pas_l_adresse_de_pihole(collecteur):
     cfg = SimpleNamespace(PIHOLES=[("http://pihole0.example.test", "secret-invente")], PIHOLE_VERIFY_TLS=True)
     main.run_dns_pass(collecteur.stockage, cfg, False, noter=lambda texte, echec=None: pannes.append(echec))
     assert pannes and not [p for p in pannes if p and "example.test" in p] and any(pannes)
+
+
+def test_hote_donne_dans_la_liste_des_conteneurs(console_remplie):
+    """Quatre conteneurs du même nom sur quatre hôtes : sans l'hôte, il faut ouvrir chaque fiche."""
+    c = console_remplie
+    hote = c.depot.ligne("node", c.ids["node"])["Name"]
+    for objets in (c.mcp("lister", type="conteneur")[1]["objets"], c.api("GET", "/conteneur").json()["objets"],
+                   c.mcp("lister", type="conteneur", champs=["Name"])[1]["objets"]):
+        assert [o["hote"] for o in objets] == [hote]
+    assert "hote" not in c.mcp("lister", type="noeud")[1]["objets"][0]

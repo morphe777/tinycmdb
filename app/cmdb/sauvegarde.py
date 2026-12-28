@@ -14,7 +14,7 @@ import logging
 import re
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from . import db
@@ -43,7 +43,7 @@ def lister(dossier):
             "manuelle": bool(m.group(2)),
             "chemin": f,
             "taille": stat.st_size,
-            "date": datetime.strptime(m.group(1), "%Y-%m-%d_%H%M%S").replace(tzinfo=timezone.utc),
+            "date": datetime.strptime(m.group(1), "%Y-%m-%d_%H%M%S").replace(tzinfo=UTC),
         })
     copies.sort(key=lambda c: c["date"], reverse=True)
     return copies
@@ -58,7 +58,7 @@ def sauvegarder(chemin_base, dossier, conservation, manuelle=False):
     """Écrit une copie et applique la rotation. Renvoie le chemin de la copie."""
     dossier = Path(dossier)
     dossier.mkdir(parents=True, exist_ok=True)
-    horodatage = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M%S")
+    horodatage = datetime.now(UTC).strftime("%Y-%m-%d_%H%M%S")
     destination = dossier / f"tinycmdb-{horodatage}{'-manuelle' if manuelle else ''}.db"
     temporaire = destination.with_suffix(".db.partiel")
     # Restes d'une copie interrompue net. Récents, ils peuvent être celle que l'autre service

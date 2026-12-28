@@ -269,3 +269,21 @@ def test_l7_nouveautes_lues_dans_le_changelog(console, monkeypatch, tmp_path):
     assert "&lt;b&gt;Second" in page and "9.9.8" in page
     monkeypatch.setattr(console.main.version, "CHANGELOG", tmp_path / "absent")
     assert console.client.get("/nouveautes").status_code == 200
+
+
+# ------------------------------------------------------------------ recherche rapide
+
+def test_recherche_rapide_rangee_par_categorie(console_remplie):
+    import re
+    c = console_remplie
+    for n in range(9):
+        c.depot.creer("application", {"Name": f"Demo {n}"})
+    page = c.client.get("/recherche/rapide", params={"q": "demo"}).text
+    titres = re.findall(r'<h3[^>]*>\s*([^<]+?)\s*<', page)
+    assert len(titres) == len(set(titres)) >= 2 and "Applications" in titres
+    applications = page.split("Applications", 1)[1].split("<h3", 1)[0]
+    assert applications.count('role="option"') == 6
+    assert 'href="/recherche?q=demo"' in page  # tout voir
+    assert "<html" not in page
+    assert 'role="option"' not in c.client.get("/recherche/rapide", params={"q": "d"}).text
+    assert "Aucune correspondance" in c.client.get("/recherche/rapide", params={"q": "zzzz"}).text

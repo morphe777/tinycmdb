@@ -1,0 +1,22 @@
+{#- Contenu de la fenêtre de recherche rapide (console.js) : un fragment, pas une page. -#}
+{% import "macros.html" as m with context %}
+{% if q|trim|length < 2 %}
+<p class="rapide-rien">Saisir au moins deux caractères.</p>
+{% elif not categories %}
+<p class="rapide-rien">Aucune correspondance.</p>
+{% else %}
+<div role="listbox" id="rapide-liste" aria-label="Résultats">
+  {% for kind, objets in categories.items() %}
+  <div role="group" aria-labelledby="rapide-{{ kind }}">
+    <h3 role="presentation" id="rapide-{{ kind }}">{{ 'Stacks' if kind == 'stack' else TABLES[kind] }}
+      <span>{{ objets|length }}</span></h3>
+    {% for o in objets[:montres] %}
+    <a role="option" aria-selected="false" tabindex="-1" id="rapide-{{ kind }}-{{ loop.index }}" href="{{ o.url }}">
+      {{ m.nature(o) }}<span class="rapide-nom">{{ o.name }}</span>
+      <span class="res-meta">{{ m.precision(o) }}</span></a>
+    {% endfor %}
+  </div>
+  {% endfor %}
+</div>
+<a class="rapide-tout" href="/recherche?q={{ q|trim|urlencode }}">Voir tous les résultats</a>
+{% endif %}

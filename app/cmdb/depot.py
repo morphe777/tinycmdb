@@ -18,7 +18,7 @@ import secrets
 import sqlite3
 import threading
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import db, modele
@@ -46,7 +46,7 @@ PARIS = ZoneInfo("Europe/Paris")
 
 
 def maintenant():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _vrai(valeur):
@@ -647,7 +647,7 @@ class Depot:
         return entrees
 
     def purger_journal(self, jours):
-        limite = (datetime.now(timezone.utc) - timedelta(days=jours)).isoformat()
+        limite = (datetime.now(UTC) - timedelta(days=jours)).isoformat()
         with self.transaction() as conn:
             return conn.execute("DELETE FROM journal WHERE quand < ?", (limite,)).rowcount
 
@@ -900,7 +900,7 @@ class Depot:
             if not 0 <= (jours or 0) <= 36500:
                 raise ErreurDonnee("Expiration : de 0 (jamais) à 36500 jours.")
             if jours:
-                expire = (datetime.now(timezone.utc) + timedelta(days=jours)).isoformat()
+                expire = (datetime.now(UTC) + timedelta(days=jours)).isoformat()
         secret = PREFIXE_JETON + secrets.token_urlsafe(32)
         with self.transaction() as conn:
             if any(j["nom"].lower() == nom.lower() for j in conn.execute(
@@ -945,7 +945,7 @@ class Depot:
                               (self._empreinte(secret),)).fetchone()
         if j is None or j["revoque"]:
             return None
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if j["expire"] and datetime.fromisoformat(j["expire"]) < now:
             return None
         dernier = j["dernier_usage"]

@@ -15,7 +15,7 @@ Utiliser un mot de passe d'application : tant que `webserver.api.app_sudo` reste
 
 import ipaddress
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import requests
 
@@ -166,7 +166,7 @@ def usage(client, noms):
     demandes = {nom_dns(d.get("domain") or "") for d in domaines}
     # Un nom sans domaine peut être demandé sous sa forme complète (« nas » -> « nas.lan »).
     courts = {d.split(".")[0] for d in demandes}
-    maintenant = datetime.now(timezone.utc)
+    maintenant = datetime.now(UTC)
     # Jamais plus de 24 h : Pi-hole ne réactualise pas cette date à chaque requête, et une
     # période surestimée ferait déclarer inutilisé un nom qui a servi.
     debut = max(_date(debut), maintenant - timedelta(hours=24))
@@ -175,4 +175,4 @@ def usage(client, noms):
 
 
 def _date(secondes):
-    return datetime.fromtimestamp(secondes, timezone.utc) if secondes else None
+    return datetime.fromtimestamp(secondes, UTC) if secondes else None

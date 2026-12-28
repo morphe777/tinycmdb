@@ -19,6 +19,7 @@ def is_alive(ip, timeout=1):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             timeout=timeout + 2,
+            check=False,  # une adresse muette est une réponse, pas une panne
         )
         return result.returncode == 0
     except (subprocess.SubprocessError, OSError):

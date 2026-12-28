@@ -16,11 +16,11 @@ bouton « Authorize » de la page permet ensuite d'essayer chaque route avec un 
 import json
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
-from cmdb.depot import BaseInaccessible
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 import version
+from cmdb.depot import BaseInaccessible
 
 from . import ecriture, exposition, store
 

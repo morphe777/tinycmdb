@@ -46,9 +46,9 @@ def test_pihole_redirection_non_suivie_apres_la_session(reseau):
             return 200, {"session": {"valid": True, "sid": "session-de-test"}}
         return 302, {}, {"Location": "http://ailleurs.example.test/"}
     reseau.services["http://pihole.example.test"] = service
-    with pihole.Client("http://pihole.example.test", "secret-invente") as client:
-        with pytest.raises(pihole.PiholeErreur, match="redirige vers"):
-            client.get("config/dns/hosts")
+    with (pihole.Client("http://pihole.example.test", "secret-invente") as client,
+          pytest.raises(pihole.PiholeErreur, match="redirige vers")):
+        client.get("config/dns/hosts")
     assert not [u for _, u in reseau.requetes if "ailleurs" in u]
 
 

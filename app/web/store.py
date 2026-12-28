@@ -18,7 +18,7 @@ import re
 import threading
 import time
 import unicodedata
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 import signaux
@@ -283,6 +283,8 @@ class Snapshot:
         self.composants = [Obj("composant", r, "Name") for r in lignes("composant")]
         self.dns = [Obj("dns", r, "Name") for r in lignes("dns")]
         self.interfaces = [Obj("interface", r, "Name") for r in lignes("interface")]
+        for i in self.images:  # empreinte raccourcie, comme Docker ; `Reference` la garde entière
+            i.name = re.sub(r"(@sha256:[0-9a-f]{12})[0-9a-f]+$", r"\1", i.name)
         self.domaine = domaine.en_vigueur(self.parametres.get(domaine.CLE))
         for c in self.composants:
             # Un composant saisi sans nom reste désignable : par son modèle, sinon sa clé.
@@ -835,7 +837,7 @@ class Snapshot:
         il reverra tout à son redémarrage. Comparer à l'horloge ferait clignoter toutes
         les lignes à chaque interruption, et cette alerte ne voudrait plus rien dire.
         """
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         # Le délai ne court pas pendant un arrêt du collecteur (stockage.py:demarrer).
         reprise = self.parametres.get(CLE_REPRISE)
         reprise = datetime.fromisoformat(reprise) if reprise else None
@@ -865,7 +867,7 @@ class Snapshot:
     def sources_state(self):
         """Dernière écriture observée par source, lue dans le champ Last_seen le plus récent de chaque population, ce qui est
         exactement ce qu'on veut savoir (« ces données datent de quand ? »)."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         def latest(objs):
             seen = [o.dt("Last_seen") for o in objs if o.dt("Last_seen")]
@@ -943,7 +945,7 @@ class Snapshot:
         ferait clignoter cinq composants pour une seule panne, et masquerait la vraie.
         """
         composants = []
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         # -- Collecteur : déduit de l'écriture la plus récente, toutes tables confondues.
         ecritures = [o.dt("Last_seen")
@@ -1200,7 +1202,7 @@ def _build_queues(snap):
         _q("ip-sans-dns", "Adresses IP sans nom d'hôte",
            "aucun enregistrement A ne mène à cette adresse",
            "info", ip_sans_nom, "adresses"),
-        _q("dns-inutilise", "DNS sans requête depuis %d jours" % DNS_INUTILISE_JOURS,
+        _q("dns-inutilise", f"DNS sans requête depuis {DNS_INUTILISE_JOURS} jours",
            "candidats au ménage dans Pi-hole, après vérification",
            "info", dns("dns-inutilise"), "noms"),
         _q("stacks-no-app", "Stacks sans application associée",
@@ -1469,6 +1471,7 @@ class Store:
             try:
                 version = self.depot.version_donnees()
             except Exception:
+                logger.debug("Version de la base illisible, relecture complète", exc_info=True)
                 version = None
             if self._snapshot is not None and not force and version is not None \
                     and version == self._version:
@@ -1501,7 +1504,7 @@ class Store:
         parametres = {r["cle"]: r["valeur"] for r in
                       self.depot.conn.execute("SELECT cle, valeur FROM parametre WHERE cle != ?",
                                               (pihole.CLE_SECRET,))}
-        snapshot = Snapshot(self.cfg, rows, datetime.now(timezone.utc),
+        snapshot = Snapshot(self.cfg, rows, datetime.now(UTC),
                             options=options, perso=perso, parametres=parametres)
         # Depuis le cache seulement : une découverte en cours se poursuit en arrière-plan,
         # une application éteinte ne retarde rien.

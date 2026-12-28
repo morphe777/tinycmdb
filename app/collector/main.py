@@ -10,27 +10,26 @@ import signal
 import sys
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import requests
-import signaux
 import urllib3
+
+import signaux
 import version
 from cmdb import domaine as reglage_domaine
 from cmdb import pihole as reglages_pihole
 from cmdb import sauvegarde
 from cmdb.depot import CLE_CONTENEURS, PARIS, BaseInaccessible, Depot, ip_entier
 
-from . import config
-from . import netcheck
-from . import oui
-from .stockage import Stockage
+from . import config, netcheck, oui
 from .sources import cup as cup_source
 from .sources import docker as docker_source
 from .sources import materiel
 from .sources import pihole as pihole_source
 from .sources import proxmox as proxmox_source
 from .sources import trivy as trivy_source
+from .stockage import Stockage
 
 logger = logging.getLogger("cmdb.main")
 
@@ -495,7 +494,7 @@ def _enrich_manual_ipam(client, cfg, networks):
             "Vendor": oui.lookup(row.get("MAC")),
             "IP_int": ip_entier(address),
         })
-        fields["Last_seen"] = datetime.now(timezone.utc).isoformat()
+        fields["Last_seen"] = datetime.now(UTC).isoformat()
 
         try:
             client.update_row(cfg.TABLE_IPAM, row["id"], fields, avant=row)
@@ -547,7 +546,7 @@ def run_dns_pass(client, cfg, mesurer_usage, noter=lambda texte, echec=None: Non
 
     cache = client.build_cache("dns", "UID")
     premier_import = not cache
-    maintenant = datetime.now(timezone.utc)
+    maintenant = datetime.now(UTC)
     seen = set()
 
     def ecrire(e, extra=None):
@@ -681,7 +680,7 @@ def _resolve_docker_targets(cfg, node_cache, ipam_rows=()):
                 logger.warning("Hôte Docker '%s' : Docker_IP (%s) n'est plus une adresse du nœud, "
                                "ignorée", name, choisie[0])
             hote = f"{name}{cfg.DNS_SUFFIX}"
-            provenance = ("nom du nœud : %d adresses IPAM, aucune choisie dans Docker_IP" % len(siennes)
+            provenance = (f"nom du nœud : {len(siennes)} adresses IPAM, aucune choisie dans Docker_IP"
                           if siennes else "nom du nœud : aucune adresse IPAM")
         targets[name] = (f"http://{hote}:{cfg.DOCKER_SOCKET_PROXY_PORT}", provenance)
     return targets
@@ -713,12 +712,12 @@ def run_container_pass(client, cfg, node_cache):
     manuelle, un projet Compose est un fait sur le conteneur (`Container.Stack`), pas une
     Application au sens métier.
 
-    Renvoie `cup_targets` ({image_reference: {"mode", "reference", "hotes", "perimee"}}) pour
+    Renvoie `cup_targets` ({clé de l'image: {"mode", "reference", "hotes", "perimee"}}) pour
     run_cup_pass juste après : c'est ici qu'on sait, pour chaque image, sur quels hôtes (donc
     quels socket-proxies) elle tourne — inutile de le redemander à part.
 
-    Tous les hôtes sont lus avant la première écriture : une image présente sur plusieurs n'a
-    qu'une ligne, et son empreinte ne se choisit qu'en les ayant tous vus.
+    Tous les hôtes sont lus avant la première écriture : savoir en combien de versions tourne une
+    image demande de les avoir tous vus.
     """
     cup_targets = {}
     docker_targets = _resolve_docker_targets(cfg, node_cache, client.fetch_all("ipam"))
@@ -768,27 +767,27 @@ def run_container_pass(client, cfg, node_cache):
         except Exception:
             logger.exception("Architecture de '%s' non écrite", host_name)
 
-    empreintes = _empreintes(lus, muets, image_cache, container_cache)
+    cles, champs_images = _versions(lus, muets, image_cache, container_cache)
 
     for host_name, host_url, canonical_name, host_row, containers in lus:
         for c in containers:
             try:
-                reference = c["image_reference"]
-                if reference not in seen_images:
-                    champs = {**c["image_fields"], **empreintes.get(reference, {})}
-                    client.upsert(image_cache, cfg.TABLE_IMAGES, "Reference", reference, champs,
+                # nom canonique (Node.name) pour la clé, pas la casse locale de DOCKER_HOSTS :
+                # évite deux préfixes différents pour le même hôte selon d'où vient la config
+                uid = f"{canonical_name}/{c['name']}"
+                cle_image = _cle_image(c, uid, cles, image_cache, container_cache)
+                if cle_image not in seen_images:
+                    champs = {**c["image_fields"], **champs_images.get(cle_image, {})}
+                    client.upsert(image_cache, cfg.TABLE_IMAGES, "Reference", cle_image, champs,
                                   last_seen_field="Last_seen")
-                    seen_images.add(reference)
-                image_row = image_cache[reference]
-                cible = cup_targets.setdefault(reference, {
+                    seen_images.add(cle_image)
+                image_row = image_cache[cle_image]
+                cible = cup_targets.setdefault(cle_image, {
                     "mode": c["cup_mode"], "reference": c["cup_reference"], "hotes": [], "perimee": False})
                 cible["perimee"] |= c["perimee"]
                 if host_url not in cible["hotes"]:
                     cible["hotes"].append(host_url)
 
-                # nom canonique (Node.name) pour la clé, pas la casse locale de DOCKER_HOSTS :
-                # évite deux préfixes différents pour le même hôte selon d'où vient la config
-                uid = f"{canonical_name}/{c['name']}"
                 container_fields = dict(c["fields"])
                 container_fields["Host"] = [host_row["id"]] if host_row else []
                 container_fields["Image"] = [image_row["id"]]
@@ -827,32 +826,61 @@ def run_container_pass(client, cfg, node_cache):
     return cup_targets
 
 
-def _empreintes(lus, muets, image_cache, container_cache):
-    """{référence: champs} : l'empreinte de chaque image, et ses compteurs de CVE vidés si elle
-    change (ils parlaient de l'ancienne ; vides, ils disent « pas encore mesuré »).
+# Ce qu'une image garde de sa version, et qui n'a plus de sens quand celle-ci change (D61).
+_MESURES = ("CVE_critical", "CVE_high", "CVE_critical_fixable", "CVE_high_fixable", "Last_scan")
 
-    Une même référence peut tourner en deux versions sur deux hôtes. L'empreinte connue reste
-    tant qu'un hôte la porte encore, ou qu'un hôte porteur n'a pas pu être lu : elle ne va pas
-    et vient au gré de l'ordre de lecture ou d'un hôte éteint."""
+
+def _versions(lus, muets, image_cache, container_cache):
+    """Une ligne par version déployée : une même référence peut tourner en deux versions sur deux
+    hôtes. Renvoie ({(référence, empreinte): clé de sa ligne}, {clé: champs à écrire}).
+
+    La première garde la référence pour clé, les autres y ajoutent leur empreinte. Elle garde
+    aussi sa version tant qu'un hôte la porte encore, ou qu'un hôte porteur n'a pas pu être lu :
+    rien ne va et vient au gré de l'ordre de lecture ou d'un hôte éteint. Quand sa version
+    disparaît, elle prend la nouvelle ; ses compteurs de CVE sont vidés (vides, ils disent « pas
+    encore mesuré »), ou repris si cette version était déjà suivie."""
     vues = {}
     for *_, containers in lus:
         for c in containers:
             if c["image_fields"].get("Digest_local"):
-                vues.setdefault(c["image_reference"], []).append(c["image_fields"]["Digest_local"])
+                vues.setdefault(c["image_reference"], {})[c["image_fields"]["Digest_local"]] = None
     incertaines = {lien["id"] for uid, row in container_cache.items()
                    if uid.rsplit("/", 1)[0] in muets for lien in row.get("Image") or []}
-    sortie = {}
+    cles, champs = {}, {}
     for reference, empreintes in vues.items():
         ligne = image_cache.get(reference) or {}
         connue = ligne.get("Digest_local")
         if connue and (connue in empreintes or ligne["id"] in incertaines):
-            sortie[reference] = {"Digest_local": connue}
-        elif connue:
-            sortie[reference] = {"Digest_local": empreintes[0], **dict.fromkeys(
-                ("CVE_critical", "CVE_high", "CVE_critical_fixable", "CVE_high_fixable", "Last_scan"))}
-        else:  # le premier hôte lu peut ne pas en avoir (image chargée à la main)
-            sortie[reference] = {"Digest_local": empreintes[0]}
-    return sortie
+            principale = connue
+            champs[reference] = {"Digest_local": connue}
+        else:
+            # De préférence une version sans ligne : les autres gardent la leur.
+            principale = next((e for e in empreintes if f"{reference}@{e}" not in image_cache),
+                              next(iter(empreintes)))
+            champs[reference] = {"Digest_local": principale}
+            suivie = image_cache.get(f"{reference}@{principale}")
+            if connue or suivie:
+                champs[reference] |= {nom: (suivie or {}).get(nom) for nom in _MESURES}
+            if suivie and suivie.get("Notes") and not ligne.get("Notes"):
+                champs[reference]["Notes"] = suivie["Notes"]
+        for empreinte in empreintes:
+            # Une référence qui fixe déjà son empreinte (`outil@sha256:…`) n'a qu'une version.
+            seule = empreinte == principale or "@" in reference
+            cles[reference, empreinte] = reference if seule else f"{reference}@{empreinte}"
+    return cles, champs
+
+
+def _cle_image(c, uid, cles, image_cache, container_cache):
+    """La clé de l'image qui tourne dans ce conteneur. Si Docker n'a pas su la détailler à ce
+    passage, le conteneur garde celle qu'il avait."""
+    reference = c["image_reference"]
+    empreinte = c["image_fields"].get("Digest_local")
+    if not empreinte and "Label_version" not in c["fields"]:
+        liees = {lien["id"] for lien in (container_cache.get(uid) or {}).get("Image") or []}
+        for cle, ligne in image_cache.items():
+            if ligne["id"] in liees and cle.startswith(f"{reference}@"):
+                return cle
+    return cles.get((reference, empreinte), reference)
 
 
 def run_cup_pass(client, cfg, cup_targets):
@@ -863,8 +891,11 @@ def run_cup_pass(client, cfg, cup_targets):
     - "version" : un seul appel `-s none` pour toutes ces références d'un coup (rapide,
       aucun accès Docker, marche pour un tag versionné).
     - "digest" : un appel par hôte, `-s tcp://<host>:<port>` vers SON socket-proxy en
-      lecture seule — seul moyen de vérifier un `latest`. Une image présente sur plusieurs
-      hôtes est à mettre à jour dès que l'un d'eux est en retard.
+      lecture seule — seul moyen de vérifier un `latest`. Une même version présente sur
+      plusieurs hôtes est à mettre à jour dès que l'un d'eux la dit en retard.
+
+    Deux versions d'une même image partagent la référence donnée à Cup, pas la réponse : chacune
+    est jugée sur ses propres hôtes.
 
     Ce qu'on pense être une "version" n'en est pas toujours une pour Cup (tags comme
     "ihm-latest" ou un hash de build) : plutôt que de deviner parfaitement à l'avance,
@@ -876,35 +907,32 @@ def run_cup_pass(client, cfg, cup_targets):
     if not cfg.CUP_ENABLED or not cup_targets:
         return True
 
-    version_mode = {}  # cup_reference -> image_reference d'origine
-    digest_mode_by_host = {}  # host_url -> {cup_reference: image_reference d'origine}
+    version_mode = {}  # cup_reference -> clés des images concernées
+    digest_mode_by_host = {}  # host_url -> {cup_reference: clés des images concernées}
 
-    for image_reference, info in cup_targets.items():
+    def par_empreinte(cle, cup_reference):
+        for hote in cup_targets[cle]["hotes"]:
+            digest_mode_by_host.setdefault(hote, {}).setdefault(cup_reference, []).append(cle)
+
+    for cle, info in cup_targets.items():
         if info["mode"] == "version":
-            version_mode[info["reference"]] = image_reference
+            version_mode.setdefault(info["reference"], []).append(cle)
         else:
-            for hote in info["hotes"]:
-                digest_mode_by_host.setdefault(hote, {})[info["reference"]] = image_reference
+            par_empreinte(cle, info["reference"])
 
-    all_results = {}  # image_reference d'origine -> fields
+    all_results = {}  # clé de l'image -> fields
 
     if version_mode:
         try:
             raw, rejected = cup_source.collect(version_mode.keys())
             for cup_reference, fields in raw.items():
-                original = version_mode.get(cup_reference)
-                if original:
-                    all_results[original] = fields
+                for cle in version_mode.get(cup_reference, ()):
+                    all_results[cle] = dict(fields)
             for cup_reference in rejected:
-                image_reference = version_mode.get(cup_reference)
-                info = cup_targets.get(image_reference) if image_reference else None
-                if not info:
-                    continue
                 # repli : Cup n'a pas su interpréter ce tag comme une version -> on retente
                 # par empreinte, sur les hôtes réels de l'image.
-                for hote in info["hotes"]:
-                    digest_mode_by_host.setdefault(hote, {})[
-                        docker_source.nom_familier(image_reference)] = image_reference
+                for cle in version_mode.get(cup_reference, ()):
+                    par_empreinte(cle, docker_source.nom_familier(cup_reference))
         except Exception:
             # règle 8 : une source en échec n'arrête pas le collecteur
             logger.exception("Passe Cup (version) en échec, on continue sans elle")
@@ -914,9 +942,9 @@ def run_cup_pass(client, cfg, cup_targets):
         try:
             raw, rejected = cup_source.collect(mapping.keys(), socket=socket_addr)
             for cup_reference, fields in raw.items():
-                original = mapping.get(cup_reference)
-                if original and not all_results.get(original, {}).get("update_available"):
-                    all_results[original] = fields
+                for cle in mapping.get(cup_reference, ()):
+                    if not all_results.get(cle, {}).get("update_available"):
+                        all_results[cle] = dict(fields)
             if rejected:
                 logger.debug("Cup (empreinte, %s) : références non vérifiables : %s", host_url, rejected)
             oubliees = sorted(mapping.keys() - raw.keys() - set(rejected))
@@ -1005,7 +1033,7 @@ def run_sauvegarde(depot, cfg):
         return False
     derniere = next((c for c in sauvegarde.lister(cfg.BACKUP_DIR) if not c["manuelle"]), None)
     if derniere is not None:
-        age = (datetime.now(timezone.utc) - derniere["date"]).total_seconds() / 3600
+        age = (datetime.now(UTC) - derniere["date"]).total_seconds() / 3600
         if age < intervalle:
             return False
     sauvegarde.sauvegarder(cfg.DB_PATH, cfg.BACKUP_DIR,
@@ -1188,7 +1216,7 @@ def main():
                 etat(en_cours="enregistrements DNS", note="enregistrements DNS…")
                 pannes = []
 
-                def noter(texte, echec=None):
+                def noter(texte, echec=None, pannes=pannes):
                     etat(en_cours="enregistrements DNS", note=texte)
                     if echec:
                         pannes.append(echec)  # lu aussi par l'API : pas d'adresse de Pi-hole
