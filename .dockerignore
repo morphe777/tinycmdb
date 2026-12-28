@@ -3,6 +3,10 @@
 .env.example
 README.md
 docs/
+tests/
+requirements-dev.txt
+requirements.in
+.suivi/
 compose.yaml
 compose.override.yaml
 compose.override.yaml.example

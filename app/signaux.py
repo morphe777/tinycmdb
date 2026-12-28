@@ -36,7 +36,7 @@ DOSSIER = os.environ.get("SIGNAL_DIR", "/signal")
 # qui que ce soit venu corriger une adresse IP.
 #
 # Cup — la comparaison des versions disponibles — figure dans les DEUX. Il ne coûte rien :
-# un seul appel pour tout le parc, une seconde et demie sur trente-deux images. Le ranger
+# un seul appel de quelques secondes pour tout le parc. Le ranger
 # derrière le bouton lent obligeait à payer Trivy pour voir qu'une mise à jour vient d'être
 # appliquée, ce qui est précisément la question qu'on se pose en relançant une collecte.
 PASSES = {
@@ -134,3 +134,26 @@ def lire():
             return json.load(f)
     except (OSError, ValueError):
         return {}
+
+
+def muet(etat, instant):
+    """Le collecteur a publié un état, puis plus rien bien après l'heure prévue."""
+    return bool(etat.get("maj")) and instant > max(etat["maj"], etat.get("prochain") or 0) + 6 * 3600
+
+
+def panne(commande, instant):
+    """Contrôle de santé de l'image : pourquoi le collecteur est en panne, ou None.
+
+    `commande` est celle du processus 1. La console, qui partage l'image, a sa propre sonde
+    (/livez, voir compose.yaml) et n'est jamais déclarée en panne pour un collecteur arrêté.
+    Six heures de marge : la première passe de sécurité d'un grand parc est très longue.
+    """
+    if "collector.main" in commande and muet(lire(), instant):
+        return "collecteur muet depuis plus de 6 h"
+    return None
+
+
+if __name__ == "__main__":
+    with open("/proc/1/cmdline", encoding="utf-8", errors="replace") as f:
+        raison = panne(f.read(), time.time())
+    raise SystemExit(raison)

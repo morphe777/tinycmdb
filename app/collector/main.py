@@ -5,17 +5,21 @@ de la base, dans une boucle du programme (pas de cron dans le conteneur, pas de
 
 import ipaddress
 import logging
+import re
+import signal
+import sys
 import time
 from collections import deque
 from datetime import datetime, timezone
 
+import requests
 import signaux
 import urllib3
 import version
 from cmdb import domaine as reglage_domaine
 from cmdb import pihole as reglages_pihole
 from cmdb import sauvegarde
-from cmdb.depot import Depot
+from cmdb.depot import CLE_CONTENEURS, PARIS, BaseInaccessible, Depot, ip_entier
 
 from . import config
 from . import netcheck
@@ -55,12 +59,12 @@ def run_node_pass(client, cfg):
     Node à jour pour résoudre les hôtes de la passe Docker.
 
     Renvoie (node_cache, reseaux) : le second, {nom: {"adresses", "interfaces"}}, sert aux
-    passes Interface et IPAM juste après (ce ne sont pas des champs Node).
+    passes Interface et IPAM juste après (ce ne sont pas des champs Node). None : Proxmox n'a
+    pas répondu, la passe est à refaire.
     """
-    node_cache = client.build_cache(cfg.TABLE_NODE, "Name")
     reseaux = {}
     if not cfg.PROXMOX_URL:
-        return node_cache, reseaux
+        return client.build_cache(cfg.TABLE_NODE, "Name"), reseaux
 
     try:
         nodes = proxmox_source.collect(cfg)
@@ -70,8 +74,10 @@ def run_node_pass(client, cfg):
         # ligne. Une panne Proxmox de quelques minutes ne fait rien (délai de grâce) ; une
         # panne qui dure vraiment finit par être traitée comme une disparition, assumé.
         logger.exception("Passe Proxmox en échec, on continue sans elle")
-        nodes = []
+        nodes, reseaux = [], None
 
+    # Après la collecte, qui dure : un rôle posé pendant ce temps serait effacé.
+    node_cache = client.build_cache(cfg.TABLE_NODE, "Name")
     seen = set()
     # hyperviseurs d'abord : parent_host doit être résolvable pour les invités (règle 2)
     hypervisors = [n for n in nodes if n["type"] == "Physical"]
@@ -99,6 +105,23 @@ def run_node_pass(client, cfg):
             # résout le nom déjà stocké (insensible à la casse) pour ne pas dupliquer une
             # ligne simplement renommée à la main plutôt que de mettre à jour la bonne.
             self_match = _ci_node_index(node_cache).get(n["name"].lower())
+            if not self_match and n["type"] != "Physical":
+                ancien = _nom_precedent(client, node_cache, n, seen | {x["name"] for x in nodes})
+                if ancien:
+                    logger.info("~ machine renommée : %s -> %s", ancien, n["name"])
+                    fields["Name"] = n["name"]
+                    self_match = (n["name"], node_cache.pop(ancien))
+                    node_cache[n["name"]] = self_match[1]
+                    # Le nom de l'hôte entre dans la clé de ses conteneurs.
+                    conteneurs = client.build_cache("container", "UID")
+                    for uid, c in conteneurs.items():
+                        if not uid.startswith(f"{ancien}/"):
+                            continue
+                        nouveau = n["name"] + uid.removeprefix(ancien)
+                        if nouveau in conteneurs:  # déjà vu sous le nouveau nom : l'ancienne s'éteint
+                            client.reporter_saisies("container", c, conteneurs[nouveau], SAISIES_CONTENEUR)
+                        else:
+                            client.update_row("container", c["id"], {"UID": nouveau}, avant=c)
             canonical_name, existing_row = self_match if self_match else (n["name"], None)
 
             if n["type"] == "Physical":
@@ -107,7 +130,9 @@ def run_node_pass(client, cfg):
                 # une liste multiple, l'écriture remplace la liste entière — il faut donc
                 # fusionner avec l'existant plutôt qu'écraser, sous peine d'effacer un tag manuel.
                 existing_roles = _multiselect_values(existing_row, "Roles") if existing_row else set()
-                fields["Roles"] = sorted(existing_roles | {"Hypervisor"})
+                fields.pop("Roles", None)
+                if "hypervisor" not in {r.lower() for r in existing_roles}:
+                    fields["Roles"] = sorted(existing_roles | {"Hypervisor"})
 
             client.upsert(
                 node_cache, cfg.TABLE_NODE, "Name", canonical_name, fields,
@@ -126,6 +151,21 @@ def run_node_pass(client, cfg):
     )
     run_component_pass(client, cfg, node_cache, hypervisors)
     return node_cache, reseaux
+
+
+def _nom_precedent(client, node_cache, n, presents):
+    """Le nom que portait cette machine avant d'être renommée dans Proxmox, ou None. Même
+    vmid ET une carte réseau commune : un vmid se réattribue, une adresse MAC non."""
+    macs = _macs(n["fields"].get("Config"))
+    trouves = [nom for nom, row in node_cache.items()
+               if nom not in presents and row.get("vmid") == n["fields"].get("vmid")
+               and macs & _macs(row.get("Config"))
+               and (client._select_value(row, "Source") or "").lower() != "manual"]
+    return trouves[0] if len(trouves) == 1 else None
+
+
+def _macs(config):
+    return {m.upper() for m in re.findall(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b", config or "")}
 
 
 def _ensure_cpu(client, cpu_cache, seed):
@@ -197,10 +237,11 @@ def run_component_pass(client, cfg, node_cache, hypervisors):
 
         muettes = {f for f, ok in (hv.get("hardware_ok") or {}).items() if not ok}
         if muettes and host_row:
-            for uid, row in cache.items():
-                hotes = {lien.get("id") for lien in row.get("Host") or []}
-                if host_row["id"] in hotes and materiel.famille_uid(uid) in muettes:
-                    seen.add(uid)
+            tenus = {uid: row for uid, row in cache.items()
+                     if host_row["id"] in {lien.get("id") for lien in row.get("Host") or []}
+                     and materiel.famille_uid(uid) in muettes and uid not in seen}
+            client.conserver("composant", tenus.values())
+            seen |= tenus.keys()
 
     for comp, fields in nouvelles:
         ancienne = _carte_deplacee(client, cache, seen, fields["PCI_id"])
@@ -272,9 +313,11 @@ def run_interface_pass(client, cfg, node_cache, reseaux):
     résoudre), avant l'IPAM pour la lisibilité du journal seulement.
 
     Une machine dont Proxmox n'a pas donné la configuration garde ses interfaces : leur usage
-    est une saisie, et ne pas voir n'est pas constater une absence."""
+    est une saisie, et ne pas voir n'est pas constater une absence.
+
+    Renvoie les adresses des interfaces présentes : l'IPAM garde celles d'une VM arrêtée."""
     if not cfg.TABLE_INTERFACE:
-        return
+        return set()
     cache = client.build_cache(cfg.TABLE_INTERFACE, "UID")
     seen = set()
     for name, donnees in reseaux.items():
@@ -282,8 +325,10 @@ def run_interface_pass(client, cfg, node_cache, reseaux):
         if not node_row:
             continue
         if donnees["interfaces"] is None:
-            seen |= {uid for uid, row in cache.items()
-                     if any(lien["id"] == node_row["id"] for lien in row.get("Node") or [])}
+            tenues = {uid: row for uid, row in cache.items()
+                      if any(lien["id"] == node_row["id"] for lien in row.get("Node") or [])}
+            client.conserver(cfg.TABLE_INTERFACE, tenues.values())
+            seen |= tenues.keys()
             continue
         for i in donnees["interfaces"]:
             # Une valeur retirée de la configuration (pont, VLAN) s'efface ; des adresses
@@ -301,9 +346,10 @@ def run_interface_pass(client, cfg, node_cache, reseaux):
                 logger.exception("Écriture interface '%s' (%s) en échec, suivante", i["uid"], name)
     client.delete_missing(cache, cfg.TABLE_INTERFACE, seen, cfg.RETIRE_GRACE_HOURS,
                           last_seen_field="Last_seen")
+    return {ip for uid in seen for ip in _adresses_texte(cache[uid].get("Addresses"))}
 
 
-def run_ipam_pass(client, cfg, node_cache, reseaux):
+def run_ipam_pass(client, cfg, node_cache, reseaux, tenues=()):
     """Proxmox (IP/MAC) -> IPAM. Toujours après Node (règle 2 : `IPAM.Node` doit pouvoir
     résoudre vers une ligne Node déjà en cache). Ne s'exécute qu'aux passages Proxmox : pas
     de sens à la reconstruire à chaque passe conteneurs, l'IP ne vient que de là.
@@ -320,7 +366,10 @@ def run_ipam_pass(client, cfg, node_cache, reseaux):
     ipam_cache = client.build_cache(cfg.TABLE_IPAM, "Address")
     seen_addresses = set()
 
-    for name, data in ((n, a) for n, d in reseaux.items() for a in d["adresses"]):
+    # Les adresses observées d'abord : une adresse devinée par le DNS ne la prend jamais à la
+    # machine qui la porte (un service arrêté dont le nom mène au proxy, par exemple).
+    for name, data in sorted(((n, a) for n, d in reseaux.items() for a in d["adresses"]),
+                             key=lambda x: not x[1]["observee"]):
         ip = data["ip"]
         if ip in seen_addresses:
             # Une adresse flottante (VIP) visible sur deux machines : la première la garde,
@@ -359,7 +408,7 @@ def run_ipam_pass(client, cfg, node_cache, reseaux):
             "Type": data["ip_type"],
             # forme entière de l'adresse : tri/filtrage numérique correct
             # ("192.0.2.9" < "192.0.2.10" trie mal en texte)
-            "IP_int": int(ipaddress.ip_address(ip)),
+            "IP_int": ip_entier(ip),
             "Vendor": oui.lookup(data["mac"]),
         })
         try:
@@ -370,6 +419,14 @@ def run_ipam_pass(client, cfg, node_cache, reseaux):
             seen_addresses.add(ip)
         except Exception:
             logger.exception("Écriture IPAM '%s' (%s) en échec, IP suivante", ip, name)
+
+    # Une VM arrêtée ne dit plus son adresse, mais son interface la porte toujours : la
+    # supprimer emporterait ses notes et le choix de `Docker_IP`.
+    gardees = {ip: ipam_cache[ip] for ip in set(tenues) - seen_addresses
+               if ip in ipam_cache and ipam_cache[ip].get("Node")
+               and (client._select_value(ipam_cache[ip], "Source") or "").lower() != "manual"}
+    client.conserver(cfg.TABLE_IPAM, gardees.values())
+    seen_addresses |= gardees.keys()
 
     # Les adresses propres des conteneurs sont tenues par la passe Docker : elles vivent aussi
     # longtemps que le conteneur qui les porte.
@@ -398,7 +455,7 @@ def _ecrire_ips_conteneur(client, cfg, ipam_cache, networks, occupees, conteneur
             ipam_cache, cfg.TABLE_IPAM, "Address", ip, _drop_none({
                 "Node": [], "MAC": vu.get("mac"), "VLAN": [vlan_id] if vlan_id else [],
                 "Status": "Used", "Type": "Static" if vu.get("fixe") else None,
-                "IP_int": int(ipaddress.ip_address(ip)), "Vendor": oui.lookup(vu.get("mac")),
+                "IP_int": ip_entier(ip), "Vendor": oui.lookup(vu.get("mac")),
             }),
             manual_gate_field="Source", auto_label="Auto", last_seen_field="Last_seen",
         )
@@ -436,7 +493,7 @@ def _enrich_manual_ipam(client, cfg, networks):
         fields = _drop_none({
             "VLAN": [vlan_id] if vlan_id else [],
             "Vendor": oui.lookup(row.get("MAC")),
-            "IP_int": int(ipaddress.ip_address(address)),
+            "IP_int": ip_entier(address),
         })
         fields["Last_seen"] = datetime.now(timezone.utc).isoformat()
 
@@ -447,7 +504,7 @@ def _enrich_manual_ipam(client, cfg, networks):
             logger.exception("Enrichissement IPAM manuel '%s' en échec", address)
 
 
-def run_dns_pass(client, cfg, mesurer_usage, noter=lambda texte: None):
+def run_dns_pass(client, cfg, mesurer_usage, noter=lambda texte, echec=None: None):
     """Pi-hole -> DNS. Indépendante des autres passes : les liens vers l'IPAM et les
     machines se calculent à la lecture.
 
@@ -462,16 +519,17 @@ def run_dns_pass(client, cfg, mesurer_usage, noter=lambda texte: None):
     """
     if not cfg.PIHOLES:
         return False
-    trouves, usages, complet, mesure = {}, [], True, mesurer_usage
-    for url, mot_de_passe in cfg.PIHOLES:
+    trouves, listes, usages, complet, mesure = {}, [], [], True, mesurer_usage
+    for rang, (url, mot_de_passe) in enumerate(cfg.PIHOLES, 1):
         try:
             with pihole_source.Client(url, mot_de_passe, cfg.PIHOLE_VERIFY_TLS) as pihole:
                 siens = pihole_source.collect(pihole)
                 trouves.update({e["uid"]: e for e in siens})
+                listes.append({e["uid"] for e in siens})
                 logger.info("Pi-hole %s : %d enregistrements locaux", url, len(siens))
                 noter(f"Pi-hole {url} : {len(siens)} enregistrements locaux")
         except Exception as exc:
-            noter(f"Pi-hole en échec — {exc}")
+            noter(f"Pi-hole en échec — {exc}", echec=f"Pi-hole {rang} sur {len(cfg.PIHOLES)} en échec")
             logger.exception("Pi-hole %s en échec, on continue sans lui", url)
             complet = mesure = False
 
@@ -504,24 +562,46 @@ def run_dns_pass(client, cfg, mesurer_usage, noter=lambda texte: None):
         except Exception:
             logger.exception("Écriture DNS '%s' en échec, enregistrement suivant", e["uid"])
 
+    def devenue(e):
+        """La clé de la ligne dont `e` prend la suite : même nom, autre adresse. Une seule
+        candidate, sinon rien ne dit laquelle est devenue celle-ci."""
+        memes = [uid for uid, row in cache.items() if row.get("Name") == e["name"]]
+        disparues = [uid for uid in memes if uid not in trouves] if complet else []
+        if disparues:
+            return disparues[0] if len(disparues) == 1 else None
+        # L'adresse change sur un Pi-hole avant l'autre, ou pendant que l'autre est éteint.
+        # Servies ensemble par le même, ce sont deux adresses du nom, pas un remplacement.
+        ailleurs = [uid for uid in memes if not any({uid, e["uid"]} <= l for l in listes)]
+        return ailleurs[0] if len(ailleurs) == 1 else None
+
     nouveaux = [e for uid, e in trouves.items() if uid not in cache]
     for uid, e in trouves.items():
         if uid in cache:
             ecrire(e)
     for e in nouveaux:
         # Un nom qui change d'adresse change de clé. Sa ligne est reprise, avec ses
-        # applications et ses notes — s'il n'y a qu'une candidate, sinon rien ne dit
-        # laquelle est devenue celle-ci.
-        anciennes = [uid for uid, row in cache.items()
-                     if uid not in trouves and row.get("Name") == e["name"]]
+        # applications et ses notes.
         rivaux = [n for n in nouveaux if n["name"] == e["name"]]
-        if complet and len(anciennes) == 1 and len(rivaux) == 1:
-            cache[e["uid"]] = cache.pop(anciennes[0])
-            logger.info("~ dns : %s -> %s", anciennes[0], e["uid"])
-            ecrire(e, {"UID": e["uid"]})
-        else:
+        ancienne = devenue(e) if len(rivaux) == 1 else None
+        if ancienne is None:
             ecrire(e)
+            continue
+        if ancienne in trouves or not complet:
+            # Un Pi-hole la sert encore, ou n'a pas pu le dire : elle reste, avec ses saisies, et
+            # la nouvelle en reçoit une copie. Si elle a vraiment disparu, elle part en 72 h.
+            source = cache[ancienne]
+            ecrire(e)
+            if e["uid"] in seen:
+                client.reporter_saisies("dns", source, cache[e["uid"]], ("Application", "Notes"))
+            continue
+        cache[e["uid"]] = cache.pop(ancienne)
+        logger.info("~ dns : %s -> %s", ancienne, e["uid"])
+        ecrire(e, {"UID": e["uid"]})
 
+    if trouves and not complet:
+        # Un Pi-hole sur deux a répondu : les noms de l'autre sont tenus. Aucun n'a répondu :
+        # rien n'est touché, et la page État voit la source vieillir.
+        client.conserver("dns", [row for uid, row in cache.items() if uid not in seen])
     if complet:
         client.delete_missing(cache, "dns", seen, cfg.RETIRE_GRACE_HOURS, last_seen_field="Last_seen")
     return mesure
@@ -612,31 +692,53 @@ def _hote_url(adresse):
     return f"[{adresse}]" if ":" in adresse else adresse
 
 
+# Champs manuels d'un conteneur, voir web/schema.py.
+SAISIES_CONTENEUR = ("Application - Stack", "Notes")
+
+
+def _completer_arch(client, cfg, host_row, host_url):
+    """`Arch` d'un hôte Docker saisi à la main, que Proxmox ne peut pas renseigner. Seule
+    écriture du collecteur sur un nœud manuel, et seulement si le champ est vide — relu juste
+    avant, une saisie a pu arriver depuis le début du cycle."""
+    if not host_row or host_row.get("Arch") or client._select_value(host_row, "Source") != "Manual":
+        return
+    arch = docker_source.architecture(host_url)
+    ligne = client.depot.ligne(cfg.TABLE_NODE, host_row["id"]) if arch else None
+    if ligne and not ligne.get("Arch"):
+        client.update_row(cfg.TABLE_NODE, ligne["id"], {"Arch": arch}, avant=ligne)
+
+
 def run_container_pass(client, cfg, node_cache):
     """Docker -> Images, Container (règle 2). `Application` n'est plus touchée : 100%
     manuelle, un projet Compose est un fait sur le conteneur (`Container.Stack`), pas une
     Application au sens métier.
 
-    Renvoie `cup_targets` ({image_reference: {"mode", "reference", "host_url"}}) pour
-    run_cup_pass juste après : c'est ici qu'on sait, pour chaque image, sur quel hôte (donc
-    quel socket-proxy) elle tourne — inutile de le redemander à part.
+    Renvoie `cup_targets` ({image_reference: {"mode", "reference", "hotes", "perimee"}}) pour
+    run_cup_pass juste après : c'est ici qu'on sait, pour chaque image, sur quels hôtes (donc
+    quels socket-proxies) elle tourne — inutile de le redemander à part.
+
+    Tous les hôtes sont lus avant la première écriture : une image présente sur plusieurs n'a
+    qu'une ligne, et son empreinte ne se choisit qu'en les ayant tous vus.
     """
     cup_targets = {}
     docker_targets = _resolve_docker_targets(cfg, node_cache, client.fetch_all("ipam"))
-    if not docker_targets:
-        return cup_targets
-
     image_cache = client.build_cache(cfg.TABLE_IMAGES, "Reference")
     container_cache = client.build_cache(cfg.TABLE_CONTAINER, "UID")
 
     networks = _load_vlan_networks(client, cfg.TABLE_VLAN)
     ipam_cache = client.build_cache(cfg.TABLE_IPAM, "Address")
-    occupees = {ip for row in client.fetch_all("interface")
+    # Celles d'une interface qui n'est plus vue (VM supprimée) sont libres sans attendre la
+    # fin du délai de grâce. Même marge que la console (store.py:_marquer_perdus).
+    cartes = [(datetime.fromisoformat(r["Last_seen"]), r) for r in client.fetch_all("interface")
+              if r.get("Last_seen")]
+    derniere = max((vue for vue, _ in cartes), default=None)
+    occupees = {ip for vue, row in cartes if (derniere - vue).total_seconds() <= 1.5 * 3600
                 for ip in _adresses_texte(row.get("Addresses"))}
     ci_nodes = _ci_node_index(node_cache)
     seen_containers = set()
     seen_images = set()
     unresolved_hosts = set()
+    lus, muets = [], set()
 
     for host_name, (host_url, provenance) in docker_targets.items():
         logger.info("Hôte Docker '%s' : %s (%s)", host_name, host_url, provenance)
@@ -647,23 +749,42 @@ def run_container_pass(client, cfg, node_cache):
 
         try:
             containers = docker_source.collect(host_url, cfg)
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            # Un hôte éteint l'est à chaque cycle : une ligne, pas cent.
+            logger.warning("Hôte Docker '%s' injoignable à %s, passage ignoré : %s", host_name,
+                           host_url, exc)
+            muets.add(canonical_name)
+            continue
         except Exception:
             # une source en échec n'arrête pas le collecteur (règle 8), mais ne bloque plus la
             # suppression : ce host n'alimente simplement pas `seen_*` ce passage, l'âge de ses
             # lignes s'accumule normalement (voir run_node_pass pour le raisonnement complet).
-            logger.exception("Hôte Docker '%s' injoignable à %s, passage ignoré", host_name, host_url)
+            logger.exception("Hôte Docker '%s' : lecture en échec à %s, passage ignoré", host_name, host_url)
+            muets.add(canonical_name)
             continue
+        lus.append((host_name, host_url, canonical_name, host_row, containers))
+        try:
+            _completer_arch(client, cfg, host_row, host_url)
+        except Exception:
+            logger.exception("Architecture de '%s' non écrite", host_name)
 
+    empreintes = _empreintes(lus, muets, image_cache, container_cache)
+
+    for host_name, host_url, canonical_name, host_row, containers in lus:
         for c in containers:
             try:
-                image_row, _ = client.upsert(
-                    image_cache, cfg.TABLE_IMAGES, "Reference", c["image_reference"], c["image_fields"],
-                    last_seen_field="Last_seen",
-                )
-                seen_images.add(c["image_reference"])
-                cup_targets.setdefault(c["image_reference"], {
-                    "mode": c["cup_mode"], "reference": c["cup_reference"], "host_url": host_url,
-                })
+                reference = c["image_reference"]
+                if reference not in seen_images:
+                    champs = {**c["image_fields"], **empreintes.get(reference, {})}
+                    client.upsert(image_cache, cfg.TABLE_IMAGES, "Reference", reference, champs,
+                                  last_seen_field="Last_seen")
+                    seen_images.add(reference)
+                image_row = image_cache[reference]
+                cible = cup_targets.setdefault(reference, {
+                    "mode": c["cup_mode"], "reference": c["cup_reference"], "hotes": [], "perimee": False})
+                cible["perimee"] |= c["perimee"]
+                if host_url not in cible["hotes"]:
+                    cible["hotes"].append(host_url)
 
                 # nom canonique (Node.name) pour la clé, pas la casse locale de DOCKER_HOSTS :
                 # évite deux préfixes différents pour le même hôte selon d'où vient la config
@@ -702,7 +823,36 @@ def run_container_pass(client, cfg, node_cache):
     # référencent). Application n'est plus touchée du tout par le collecteur.
     client.delete_missing(container_cache, cfg.TABLE_CONTAINER, seen_containers, cfg.RETIRE_GRACE_HOURS)
     client.delete_missing(image_cache, cfg.TABLE_IMAGES, seen_images, cfg.RETIRE_GRACE_HOURS)
+    client.horodater(CLE_CONTENEURS)
     return cup_targets
+
+
+def _empreintes(lus, muets, image_cache, container_cache):
+    """{référence: champs} : l'empreinte de chaque image, et ses compteurs de CVE vidés si elle
+    change (ils parlaient de l'ancienne ; vides, ils disent « pas encore mesuré »).
+
+    Une même référence peut tourner en deux versions sur deux hôtes. L'empreinte connue reste
+    tant qu'un hôte la porte encore, ou qu'un hôte porteur n'a pas pu être lu : elle ne va pas
+    et vient au gré de l'ordre de lecture ou d'un hôte éteint."""
+    vues = {}
+    for *_, containers in lus:
+        for c in containers:
+            if c["image_fields"].get("Digest_local"):
+                vues.setdefault(c["image_reference"], []).append(c["image_fields"]["Digest_local"])
+    incertaines = {lien["id"] for uid, row in container_cache.items()
+                   if uid.rsplit("/", 1)[0] in muets for lien in row.get("Image") or []}
+    sortie = {}
+    for reference, empreintes in vues.items():
+        ligne = image_cache.get(reference) or {}
+        connue = ligne.get("Digest_local")
+        if connue and (connue in empreintes or ligne["id"] in incertaines):
+            sortie[reference] = {"Digest_local": connue}
+        elif connue:
+            sortie[reference] = {"Digest_local": empreintes[0], **dict.fromkeys(
+                ("CVE_critical", "CVE_high", "CVE_critical_fixable", "CVE_high_fixable", "Last_scan"))}
+        else:  # le premier hôte lu peut ne pas en avoir (image chargée à la main)
+            sortie[reference] = {"Digest_local": empreintes[0]}
+    return sortie
 
 
 def run_cup_pass(client, cfg, cup_targets):
@@ -711,17 +861,20 @@ def run_cup_pass(client, cfg, cup_targets):
     `cup_targets` vient de run_container_pass (règle 2 : Images doit déjà être en cache,
     donc après la passe conteneurs). Deux lots distincts (voir sources/cup.py) :
     - "version" : un seul appel `-s none` pour toutes ces références d'un coup (rapide,
-      aucun accès Docker, marche pour tag versionné ou latest+label OCI substitué).
+      aucun accès Docker, marche pour un tag versionné).
     - "digest" : un appel par hôte, `-s tcp://<host>:<port>` vers SON socket-proxy en
-      lecture seule — seul moyen de vérifier un `latest` sans label.
+      lecture seule — seul moyen de vérifier un `latest`. Une image présente sur plusieurs
+      hôtes est à mettre à jour dès que l'un d'eux est en retard.
 
     Ce qu'on pense être une "version" n'en est pas toujours une pour Cup (tags comme
     "ihm-latest" ou un hash de build) : plutôt que de deviner parfaitement à l'avance,
     tout ce qui est rejeté en mode rapide est retenté en comparaison par empreinte, sur
     l'hôte où l'image tourne.
+
+    Renvoie faux si Cup n'a rendu aucune réponse.
     """
     if not cfg.CUP_ENABLED or not cup_targets:
-        return
+        return True
 
     version_mode = {}  # cup_reference -> image_reference d'origine
     digest_mode_by_host = {}  # host_url -> {cup_reference: image_reference d'origine}
@@ -730,7 +883,8 @@ def run_cup_pass(client, cfg, cup_targets):
         if info["mode"] == "version":
             version_mode[info["reference"]] = image_reference
         else:
-            digest_mode_by_host.setdefault(info["host_url"], {})[info["reference"]] = image_reference
+            for hote in info["hotes"]:
+                digest_mode_by_host.setdefault(hote, {})[info["reference"]] = image_reference
 
     all_results = {}  # image_reference d'origine -> fields
 
@@ -747,10 +901,10 @@ def run_cup_pass(client, cfg, cup_targets):
                 if not info:
                     continue
                 # repli : Cup n'a pas su interpréter ce tag comme une version -> on retente
-                # par empreinte, sur l'hôte réel de l'image, avec la référence d'origine
-                # (le tag substitué via le label OCI n'a aucun sens pour une comparaison
-                # par empreinte, qui compare l'image telle qu'elle tourne réellement).
-                digest_mode_by_host.setdefault(info["host_url"], {})[image_reference] = image_reference
+                # par empreinte, sur les hôtes réels de l'image.
+                for hote in info["hotes"]:
+                    digest_mode_by_host.setdefault(hote, {})[
+                        docker_source.nom_familier(image_reference)] = image_reference
         except Exception:
             # règle 8 : une source en échec n'arrête pas le collecteur
             logger.exception("Passe Cup (version) en échec, on continue sans elle")
@@ -761,15 +915,20 @@ def run_cup_pass(client, cfg, cup_targets):
             raw, rejected = cup_source.collect(mapping.keys(), socket=socket_addr)
             for cup_reference, fields in raw.items():
                 original = mapping.get(cup_reference)
-                if original:
+                if original and not all_results.get(original, {}).get("update_available"):
                     all_results[original] = fields
             if rejected:
                 logger.debug("Cup (empreinte, %s) : références non vérifiables : %s", host_url, rejected)
+            oubliees = sorted(mapping.keys() - raw.keys() - set(rejected))
+            if oubliees:
+                logger.warning("Cup (empreinte, %s) : aucune réponse pour %s", host_url, ", ".join(oubliees))
         except Exception:
             logger.exception("Passe Cup (empreinte, %s) en échec, hôte suivant", host_url)
 
-    if not all_results:
-        return
+    repondu = bool(all_results)
+    for reference, info in cup_targets.items():
+        if info["perimee"]:
+            all_results.setdefault(reference, {})["update_available"] = True
 
     rows = client.fetch_all(cfg.TABLE_IMAGES)
     image_cache = {r["Reference"]: r for r in rows if r.get("Reference")}
@@ -780,8 +939,8 @@ def run_cup_pass(client, cfg, cup_targets):
             continue
         mapped = _drop_none({
             # Vidée quand Cup se prononce sans la nommer (pas de mise à jour, ou comparaison
-            # par empreinte) : sans quoi une version annoncée par un passage précédent —
-            # parfois fausse, voir sources/docker.py:VERSION_COMPARABLE — restait affichée.
+            # par empreinte) : sans quoi une version annoncée par un passage précédent
+            # restait affichée.
             "Available_version": fields.get("available_version") or (
                 "" if "update_available" in fields else None),
             "Update_available": fields.get("update_available"),
@@ -792,24 +951,29 @@ def run_cup_pass(client, cfg, cup_targets):
             client.update_row(cfg.TABLE_IMAGES, row["id"], mapped, avant=row)
         except Exception:
             logger.exception("Mise à jour Cup de l'image '%s' en échec", reference)
+    return repondu
 
 
 def run_trivy_pass(client, cfg):
     """Images -> Trivy (sous-processus, scan par digest exact) -> Images (CVE_critical,
     CVE_high, leurs parts corrigeables, Last_scan). Indépendante des autres passes, comme
     Cup : lit directement Images, pas besoin d'une passe conteneurs récente. Seules les images avec un
-    Digest_local connu sont scannées — sans lui, pas de référence exacte à pointer."""
-    if not cfg.TRIVY_ENABLED:
-        return
+    Digest_local connu sont scannées — sans lui, pas de référence exacte à pointer.
 
+    Renvoie faux si aucune n'a pu l'être."""
+    if not cfg.TRIVY_ENABLED:
+        return True
+
+    tentees = reussies = 0
     rows = client.fetch_all(cfg.TABLE_IMAGES)
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = datetime.now(PARIS).date().isoformat()
 
     for row in rows:
         reference = row.get("Reference")
         digest = row.get("Digest_local")
         if not reference or not digest:
             continue
+        tentees += 1
         try:
             repo = docker_source.repo_from_reference(reference)
             result = trivy_source.collect(f"{repo}@{digest}", cfg.TRIVY_CACHE_DIR)
@@ -824,40 +988,38 @@ def run_trivy_pass(client, cfg):
                 "CVE_high_fixable": result["cve_high_fixable"],
                 "Last_scan": today,
             })
+            reussies += 1
         except Exception:
             # règle 8 : une image en échec n'arrête pas le collecteur
             logger.exception("Scan Trivy de l'image '%s' en échec, image suivante", reference)
+    return reussies > 0 or not tentees
 
 
 def run_sauvegarde(depot, cfg):
-    """Copie de la base si la précédente a dépassé l'intervalle réglé dans
-    l'administration. Repérée par la date du fichier le plus récent, et non par une
+    """Copie de la base si la précédente copie automatique a dépassé l'intervalle réglé dans
+    l'administration. Repérée par la date du fichier, et non par une
     horloge du process : un redémarrage du collecteur ne déclenche pas une copie de plus.
-
-    Profite du passage pour purger le journal au-delà de sa durée de conservation.
-    """
+    Renvoie vrai si une copie a été écrite, faux si elle n'était pas due ; lève en échec."""
     intervalle = depot.parametre_entier("sauvegarde_intervalle_heures", 24)
     if intervalle <= 0:
         return False
-    derniere = sauvegarde.derniere(cfg.BACKUP_DIR)
+    derniere = next((c for c in sauvegarde.lister(cfg.BACKUP_DIR) if not c["manuelle"]), None)
     if derniere is not None:
         age = (datetime.now(timezone.utc) - derniere["date"]).total_seconds() / 3600
         if age < intervalle:
             return False
-    try:
-        sauvegarde.sauvegarder(cfg.DB_PATH, cfg.BACKUP_DIR,
-                               depot.parametre_entier("sauvegarde_conservation", 14))
-    except Exception:
-        # Règle 8 : une sauvegarde en échec n'arrête pas la collecte. Elle se voit sur la
-        # page État, où l'âge de la dernière copie passe en alerte.
-        logger.exception("Sauvegarde de la base en échec (dossier %s)", cfg.BACKUP_DIR)
-        return False
-    jours = depot.parametre_entier("journal_conservation_jours", 365)
+    sauvegarde.sauvegarder(cfg.DB_PATH, cfg.BACKUP_DIR,
+                           depot.parametre_entier("sauvegarde_conservation", 14))
+    return True
+
+
+def run_purge_journal(depot):
+    """Le journal au-delà de sa durée de conservation ; 0 : jamais."""
+    jours = min(depot.parametre_entier("journal_conservation_jours", 365), 36500)
     if jours > 0:
         purgees = depot.purger_journal(jours)
         if purgees:
             logger.info("Journal : %d entrées de plus de %d jours supprimées", purgees, jours)
-    return True
 
 
 # Découpage du sommeil entre deux cycles. Le collecteur dort jusqu'à quinze minutes ;
@@ -877,6 +1039,13 @@ def _dormir(duree):
         if signaux.en_attente():
             return True
         time.sleep(min(reste, PAS_DE_VEILLE))
+
+
+def _due(maintenant, derniere, intervalle, essais):
+    """Faut-il lancer cette passe ? Après un échec, un nouvel essai par heure, trois fois :
+    Trivy peut durer des heures et les registres limitent les appels. Ensuite, sa cadence."""
+    attente = min(intervalle, 3600) if 0 < essais <= 3 else intervalle
+    return derniere == 0.0 or maintenant - derniere >= attente
 
 
 def _regler_pihole(depot, cfg):
@@ -899,7 +1068,10 @@ def _setup_logging(level):
 
 
 def main():
-    cfg = config.load()
+    try:
+        cfg = config.load()
+    except config.ConfigError as exc:
+        sys.exit(f"Configuration refusée : {exc}")
     _setup_logging(cfg.LOG_LEVEL)
     logger.info("TinyCMDB %s", version.libelle(court=False))
 
@@ -909,9 +1081,17 @@ def main():
     # chose. C'est un choix assumé de la configuration — le répéter n'ajoute rien. Sans
     # condition : celui de Pi-hole peut changer en cours de route, dans l'administration.
     urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-    depot = Depot(cfg.DB_PATH)
+    # Processus 1 du conteneur : sans gestionnaire, le noyau ignore SIGTERM et Docker finit par
+    # tuer net, écriture en cours comprise. Une transaction ouverte est annulée au passage.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        depot = Depot(cfg.DB_PATH)
+    except BaseInaccessible as exc:
+        sys.exit(f"Base inaccessible : {exc}")
     client = Stockage(depot)
     logger.info("Base : %s", cfg.DB_PATH)
+    if not cfg.RUN_ONCE:  # lancé à intervalles, il est « arrêté » par construction
+        client.demarrer(max(1.5, 2 * cfg.INTERVAL_CONTAINERS / 3600))
     # Une première fois avant la boucle : des variables incohérentes font échouer le
     # démarrage, comme le reste de la configuration.
     _regler_pihole(depot, cfg)
@@ -932,10 +1112,25 @@ def main():
     # tâche de fond qui tourne de toute façon toutes les quinze minutes.
     reclame = {"actif": False, "fin": 0.0}
 
+    # Ce qui a échoué au dernier essai, pour la page État : {passe: {texte, depuis, essais}}.
+    echecs = {}
+
+    def essais(passe):
+        return echecs.get(passe, {}).get("essais", 0)
+
+    def resultat(passe, texte=None):
+        """Date la passe si elle a réussi ; sinon retient `texte`, qui dit l'échec."""
+        if texte is None:
+            echecs.pop(passe, None)
+            passes[passe] = time.time()
+            return
+        echec = echecs.setdefault(passe, {"depuis": time.time(), "essais": 0})
+        echec.update(texte=texte, essais=echec["essais"] + 1)
+
     def etat(en_cours=None, prochain=None, note=None):
         if note:
             journal.append({"t": time.time(), "texte": note})
-        signaux.publier(en_cours=en_cours, passes=passes, demarre=demarre,
+        signaux.publier(en_cours=en_cours, passes=passes, echecs=echecs, demarre=demarre,
                         prochain=prochain, version=version.VERSION,
                         demandee=reclame["actif"], demandee_fin=reclame["fin"],
                         journal=list(journal))
@@ -961,66 +1156,99 @@ def main():
             logger.exception("Réglages Pi-hole illisibles, les précédents sont conservés")
         _regler_domaine(depot, cfg)
 
-        due_for_nodes = (last_node_pass == 0.0 or force_inventaire
-                         or (cycle_start - last_node_pass) >= cfg.INTERVAL_NODES)
+        # Proxmox en échec se réessaie à chaque cycle ; Pi-hole, lui, garde sa cadence.
+        due_for_dns = force_inventaire or _due(cycle_start, last_node_pass, cfg.INTERVAL_NODES, 0)
+        due_for_nodes = due_for_dns or essais("proxmox") > 0
         # Cup suit les deux demandes : il ne coûte qu'un appel pour tout le parc, et
         # « ma mise à jour a-t-elle été prise en compte » est la question qu'on se pose en
         # relançant une collecte. La faire attendre Trivy n'aurait servi personne.
-        due_for_cup = (last_cup_pass == 0.0 or force_inventaire or force_securite
-                       or (cycle_start - last_cup_pass) >= cfg.INTERVAL_CUP)
-        due_for_trivy = (last_trivy_pass == 0.0 or force_securite
-                         or (cycle_start - last_trivy_pass) >= cfg.INTERVAL_TRIVY)
+        due_for_cup = (force_inventaire or force_securite
+                       or _due(cycle_start, last_cup_pass, cfg.INTERVAL_CUP, essais("cup")))
+        due_for_trivy = (force_securite
+                         or _due(cycle_start, last_trivy_pass, cfg.INTERVAL_TRIVY, essais("trivy")))
 
         if due_for_nodes:
             logger.info("--- passe nodes/VMs ---")
             etat(en_cours="nœuds et machines virtuelles", note="nœuds et machines virtuelles…")
             node_cache, reseaux = run_node_pass(client, cfg)
-            passes["noeuds"] = time.time()
+            resultat("proxmox", None if reseaux is not None else
+                     "Proxmox en échec : l'inventaire des machines n'est plus à jour. Nouvel "
+                     "essai à chaque cycle ; le journal du conteneur dit pourquoi.")
             etat(en_cours="nœuds et machines virtuelles",
-                 note=f"{len(node_cache)} nœuds inventoriés")
+                 note="Proxmox en échec — nouvel essai au prochain cycle" if reseaux is None
+                 else f"{len(node_cache)} nœuds inventoriés")
+            reseaux = reseaux or {}
             logger.info("--- passe IPAM ---")
             etat(en_cours="adresses IP", note="adresses IP…")
-            run_interface_pass(client, cfg, node_cache, reseaux)
-            run_ipam_pass(client, cfg, node_cache, reseaux)
+            tenues = run_interface_pass(client, cfg, node_cache, reseaux)
+            run_ipam_pass(client, cfg, node_cache, reseaux, tenues)
             passes["ipam"] = time.time()
-            if cfg.PIHOLES:
+            if cfg.PIHOLES and due_for_dns:
                 logger.info("--- passe DNS ---")
                 etat(en_cours="enregistrements DNS", note="enregistrements DNS…")
+                pannes = []
+
+                def noter(texte, echec=None):
+                    etat(en_cours="enregistrements DNS", note=texte)
+                    if echec:
+                        pannes.append(echec)  # lu aussi par l'API : pas d'adresse de Pi-hole
+
                 if run_dns_pass(client, cfg, mesurer_usage=last_dns_usage == 0.0 or (
-                        cycle_start - last_dns_usage) >= cfg.INTERVAL_DNS_USAGE,
-                        noter=lambda texte: etat(en_cours="enregistrements DNS", note=texte)):
+                        cycle_start - last_dns_usage) >= cfg.INTERVAL_DNS_USAGE, noter=noter):
                     last_dns_usage = cycle_start
-                passes["dns"] = time.time()
-            last_node_pass = cycle_start
+                resultat("pihole", " ; ".join(pannes) or None)
+            elif not cfg.PIHOLES:
+                echecs.pop("pihole", None)
+            if due_for_dns:
+                last_node_pass = cycle_start
         else:
             node_cache = client.build_cache(cfg.TABLE_NODE, "Name")
 
         logger.info("--- passe conteneurs ---")
         etat(en_cours="conteneurs", note="conteneurs et images…")
         cup_targets = run_container_pass(client, cfg, node_cache)
+        client.horodater()  # avant Cup et Trivy, qui peuvent prendre des heures
         passes["conteneurs"] = time.time()
         etat(en_cours="conteneurs", note=f"{len(cup_targets)} images distinctes en service")
 
         if due_for_cup:
             logger.info("--- passe Cup ---")
             etat(en_cours="versions disponibles", note="comparaison des versions publiées…")
-            run_cup_pass(client, cfg, cup_targets)
-            passes["cup"] = time.time()
+            cup_ok = run_cup_pass(client, cfg, cup_targets)
+            resultat("cup", None if cup_ok else "Cup n'a donné aucune réponse : les mises à jour "
+                     "affichées datent du passage précédent.")
             last_cup_pass = cycle_start
 
         if due_for_trivy:
             logger.info("--- passe Trivy ---")
             etat(en_cours="vulnérabilités des images",
                  note="analyse des vulnérabilités, image par image…")
-            run_trivy_pass(client, cfg)
-            passes["trivy"] = time.time()
+            trivy_ok = run_trivy_pass(client, cfg)
+            resultat("trivy", None if trivy_ok else "Trivy n'a pu analyser aucune image : les CVE "
+                     "affichées datent du passage précédent.")
             last_trivy_pass = cycle_start
-            etat(en_cours="vulnérabilités des images", note="analyse terminée")
+            etat(en_cours="vulnérabilités des images",
+                 note="analyse terminée" if trivy_ok else "analyse en échec")
 
-        if run_sauvegarde(depot, cfg):
-            passes["sauvegarde"] = time.time()
-            etat(note="base sauvegardée")
+        try:
+            faite = run_sauvegarde(depot, cfg)
+        except Exception as exc:
+            # Règle 8 : une sauvegarde en échec n'arrête pas la collecte. Elle se réessaie à
+            # chaque cycle et se voit sur la page État.
+            logger.exception("Sauvegarde de la base en échec (dossier %s)", cfg.BACKUP_DIR)
+            resultat("sauvegarde", f"Sauvegarde en échec : {exc}")
+            etat(note=f"sauvegarde en échec — {exc}")
+        else:
+            echecs.pop("sauvegarde", None)
+            if faite:
+                passes["sauvegarde"] = time.time()
+                etat(note="base sauvegardée")
+        try:
+            run_purge_journal(depot)
+        except Exception:
+            logger.exception("Purge du journal en échec")
 
+        client.horodater()
         if cfg.RUN_ONCE:
             logger.info("RUN_ONCE=true : une seule passe effectuée, sortie")
             etat()

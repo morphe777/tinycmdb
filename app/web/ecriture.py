@@ -23,17 +23,23 @@ suppriment rien.
 
 Une ligne Node créée ici porte `Source = Manual`, ce qui la protège intégralement : le
 collecteur ne la met pas à jour et ne la supprimera jamais, alors même qu'il ne la voit
-sur aucun hyperviseur. Sans cette clause, un portable saisi le matin disparaîtrait à la
+sur aucun hyperviseur (seule exception : il complète `Arch`, vide, d'un hôte Docker). Sans cette clause, un portable saisi le matin disparaîtrait à la
 passe suivante.
 """
 
 import ipaddress
+import json
 import logging
 import re
 import secrets
+import sqlite3
 from collections import namedtuple
+from contextlib import contextmanager
+from datetime import date
+from urllib.parse import urlsplit
 
-from cmdb.depot import ErreurDonnee
+from cmdb.depot import ErreurDonnee, ip_entier
+from starlette.datastructures import FormData
 
 from . import schema
 
@@ -50,8 +56,9 @@ SCHEMES_URL = ("http://", "https://")
 # Une documentation vit aussi hors du web : note Obsidian, partage SMB, dépôt SFTP. Ces
 # champs acceptent donc tout protocole, sauf ceux que le navigateur exécute ou affiche
 # comme une page. Le motif est strict sur le schéma : un navigateur ignore les tabulations
-# et retours à la ligne qu'on y glisserait (`java\tscript:`).
-CHAMPS_TOUT_PROTOCOLE = {"Doc"}
+# et retours à la ligne qu'on y glisserait (`java\tscript:`). Par table : un champ personnalisé
+# nommé « Doc » ailleurs reste une adresse web.
+CHAMPS_TOUT_PROTOCOLE = {("application", "Doc"), ("cpu", "Doc"), ("composant", "Doc")}
 SCHEME = re.compile(r"([a-z][a-z0-9+.-]*)://\S", re.IGNORECASE)
 SCHEMES_INTERDITS = {"javascript", "vbscript", "data", "blob"}
 
@@ -89,7 +96,7 @@ CHAMPS = {
         ("vmid", "entier"),
         ("OS", "texte"),
         ("vCPU", "entier"),
-        ("RAM_Gb", "entier"),
+        ("RAM_Gb", "decimal"),
         ("Disk_Gb", "entier"),
         ("Backup", "bool"),
         ("Guest_agent", "bool"),
@@ -127,7 +134,7 @@ CHAMPS = {
     "ipam": [
         ("Address", "ip"),
         ("MAC", "texte"),
-        ("Node", "lien:node"),
+        ("Node", "lien1:node"),
         ("Type", "select"),
         ("Status", "select"),
         ("Usage", "texte"),
@@ -543,6 +550,44 @@ def formulaire(snap, obj, pilote=COURANTE, tous=False, roles=None):
     return champs
 
 
+def origine(descr):
+    """La valeur d'un champ telle que le navigateur la renverrait sans y toucher. Le
+    formulaire la porte en `avant.<champ>`."""
+    v = descr["valeur"]
+    if isinstance(v, bool):
+        v = ["on"] if v else []
+    return json.dumps(sorted(str(x) for x in (v if isinstance(v, list) else [v])
+                             if x not in (None, "")))
+
+
+def touches(donnees, descripteurs):
+    """(formulaire réduit à ce que l'utilisateur a changé, champs changés aussi par un autre).
+
+    Une fiche reste ouverte pendant qu'un agent ou le collecteur écrit : la renvoyer entière
+    remettrait les anciennes valeurs. Sans `avant.<champ>` (API, import, script), tout ce qui
+    est envoyé est voulu."""
+    actuels = {d["champ"]: origine(d) for d in descripteurs}
+    intacts, conflits = set(), []
+    for champ in donnees.getlist("soumis"):
+        avant = donnees.get(f"avant.{champ}")
+        if avant is None:
+            continue
+        recu = json.dumps(sorted(v.strip().replace("\r\n", "\n")
+                                 for v in donnees.getlist(f"champ.{champ}") if v.strip()))
+        if recu == avant:
+            intacts.add(champ)
+        elif actuels.get(champ, avant) not in (avant, recu):
+            conflits.append(champ)
+    return FormData([(k, v) for k, v in donnees.multi_items()
+                     if not (k == "soumis" and v in intacts)
+                     and not (k.startswith("champ.") and k[6:] in intacts)]), conflits
+
+
+def conflit(noms):
+    return ("Changé par ailleurs depuis l'ouverture du formulaire : " + ", ".join(noms)
+            + ". La saisie est gardée ci-dessous : l'enregistrer de nouveau la confirme.")
+
+
 def saisie_brute(snap, descripteurs, donnees):
     """Ce qui vient d'être tapé, sans validation, dans la forme qu'attend le gabarit.
 
@@ -556,7 +601,7 @@ def saisie_brute(snap, descripteurs, donnees):
         if champ not in portee:
             continue
         clef = f"champ.{champ}"
-        if widget == "multi":
+        if widget in ("multi", "lien:stack"):
             saisie[champ] = [v for v in donnees.getlist(clef) if v]
         elif _simple(widget):
             try:
@@ -573,7 +618,7 @@ def saisie_brute(snap, descripteurs, donnees):
             saisie[champ] = ids
         elif widget == "bool":
             saisie[champ] = clef in donnees
-        elif widget == "entier":
+        elif widget in ("entier", "decimal"):
             saisie[champ] = (donnees.get(clef) or "").strip() or None
         else:
             saisie[champ] = (donnees.get(clef) or "").strip() or None
@@ -595,10 +640,10 @@ def _actuel(obj, champ, widget):
         return obj.sel(champ) or None
     if widget == "bool":
         return bool(obj.get(champ))
-    if widget == "entier":
+    if widget in ("entier", "decimal"):
         return obj.num(champ)
     valeur = obj.get(champ)
-    return (valeur or "").strip() or None
+    return (valeur or "").strip().replace("\r\n", "\n") or None
 
 
 # --------------------------------------------------------------------------- validation
@@ -611,6 +656,8 @@ def _valider(snap, kind, champ, widget, brut, multiples):
         return brut is not None
 
     if _simple(widget):
+        if len({v for v in multiples if v}) > 1:
+            raise EcritureRefusee(f"{libelle} : une seule référence attendue")
         texte = (brut or "").strip()
         if not texte:
             return None
@@ -663,13 +710,16 @@ def _valider(snap, kind, champ, widget, brut, multiples):
             raise EcritureRefusee(f"{libelle} : « {texte} » n'est pas une adresse IP valide")
         return texte
 
-    if widget == "entier":
+    if widget in ("entier", "decimal"):
         if not texte:
             return None
         try:
-            valeur = int(float(texte.replace(",", ".")))
-        except ValueError:
+            valeur = float(texte.replace(",", "."))
+            valeur = int(valeur) if widget == "entier" or valeur == int(valeur) else round(valeur, 1)
+        except (ValueError, OverflowError):
             raise EcritureRefusee(f"{libelle} : nombre attendu")
+        if valeur >= 2 ** 63:
+            raise EcritureRefusee(f"{libelle} : nombre trop grand")
         if valeur < 0:
             raise EcritureRefusee(f"{libelle} : valeur négative")
         return valeur
@@ -677,14 +727,18 @@ def _valider(snap, kind, champ, widget, brut, multiples):
     if widget == "date":
         if not texte:
             return None
-        if not DATE.match(texte):
+        try:
+            if not DATE.match(texte):
+                raise ValueError
+            date.fromisoformat(texte)
+        except ValueError:
             raise EcritureRefusee(f"{libelle} : date attendue au format AAAA-MM-JJ")
         return texte
 
     if widget == "url":
         if not texte:
             return None
-        if champ in CHAMPS_TOUT_PROTOCOLE:
+        if (kind, champ) in CHAMPS_TOUT_PROTOCOLE:
             trouve = SCHEME.match(texte)
             if not trouve:
                 raise EcritureRefusee(f"{libelle} : l'adresse doit commencer par un protocole "
@@ -695,12 +749,17 @@ def _valider(snap, kind, champ, widget, brut, multiples):
             raise EcritureRefusee(f"{libelle} : l'adresse doit commencer par http:// ou https://")
         if len(texte) > MAX_TEXTE:
             raise EcritureRefusee(f"{libelle} : adresse trop longue")
+        try:
+            urlsplit(texte)
+        except ValueError:
+            raise EcritureRefusee(f"{libelle} : adresse mal formée")
         return texte
 
+    texte = texte.replace("\r\n", "\n")  # le navigateur envoie CRLF, l'API non
     limite = MAX_LONG if widget == "long" else MAX_TEXTE
     if len(texte) > limite:
         raise EcritureRefusee(f"{libelle} : {len(texte)} caractères pour {limite} au maximum")
-    if widget == "texte" and not texte and champ in ("Name", "name", "Address", "UID", "Reference"):
+    if not texte and champ == CLE_NATURELLE.get(kind):
         raise EcritureRefusee(f"{libelle} : ce champ ne peut pas être vide")
     return texte or None
 
@@ -733,7 +792,7 @@ def _lire(snap, kind, descripteurs, donnees):
         if widget == "multi" or (widget in LIENS and not _simple(widget)):
             brut, multiples = None, donnees.getlist(clef)
         else:
-            brut, multiples = donnees.get(clef), []
+            brut, multiples = donnees.get(clef), donnees.getlist(clef)
         valeurs[champ] = _valider(snap, kind, champ, widget, brut, multiples)
     return valeurs
 
@@ -746,6 +805,31 @@ def _doublon(snap, kind, champ, valeur):
         if (obj.get(champ) or "").strip().lower() == reference:
             return obj
     return None
+
+
+def _coherence(kind, valeurs, changes):
+    """Un VLAN se tient : numéro 802.1Q, sous-réseau lisible, passerelle dedans. Ne juge que ce
+    qui vient de changer : une ligne ancienne et incohérente doit rester modifiable."""
+    if kind != "vlan":
+        return
+    numero, sous_reseau, passerelle = (valeurs.get(c) for c in ("vlan_id", "subnet", "gateway"))
+    if "vlan_id" in changes and numero is not None and numero > 4094:
+        raise EcritureRefusee("Identifiant 802.1Q : de 0 à 4094")
+    try:
+        reseau = ipaddress.ip_network(sous_reseau, strict=False) if sous_reseau else None
+    except ValueError:
+        if "subnet" in changes:
+            raise EcritureRefusee(f"Sous-réseau : « {sous_reseau} » illisible, attendu "
+                                  "192.0.2.0/24") from None
+        reseau = None
+    if passerelle and {"gateway", "subnet"} & changes:
+        try:
+            adresse = ipaddress.ip_address(passerelle)
+        except ValueError:
+            raise EcritureRefusee(f"Passerelle : « {passerelle} » n'est pas une adresse IP "
+                                  "valide") from None
+        if reseau is not None and adresse not in reseau:
+            raise EcritureRefusee(f"Passerelle : {passerelle} n'est pas dans {sous_reseau}")
 
 
 def _derives(snap, kind, valeurs):
@@ -770,7 +854,7 @@ def _derives(snap, kind, valeurs):
         forces["UID"] = "manuel/" + secrets.token_hex(6)
     if kind == "ipam" and valeurs.get("Address"):
         adresse = ipaddress.ip_address(valeurs["Address"])
-        forces["IP_int"] = int(adresse)
+        forces["IP_int"] = ip_entier(adresse)
         for vlan in snap.vlans:
             if vlan.network is not None and adresse in vlan.network:
                 forces["VLAN"] = [vlan.id]
@@ -896,6 +980,16 @@ class Redacteur:
             logger.exception("Écriture refusée par la base sur %s#%s", kind, ident)
             raise EcritureImpossible(_motif(exc)) from exc
 
+    @contextmanager
+    def lot(self):
+        """Plusieurs écritures, tout ou rien. Ne pas y relire l'instantané (il ouvre sa propre
+        transaction), ni y avaler une exception : rien ne serait défait."""
+        try:
+            with self.depot.transaction():
+                yield
+        except sqlite3.Error as exc:
+            raise EcritureImpossible(_motif(exc)) from exc
+
     # -- création ------------------------------------------------------------
     def creer(self, snap, kind, donnees, acteur="interface", simulation=False):
         """Crée une ligne et renvoie son identifiant (None en simulation)."""
@@ -912,6 +1006,7 @@ class Redacteur:
         cle = CLE_NATURELLE[kind]
         if not valeurs.get(cle):
             raise EcritureRefusee(f"{LIBELLES.get(cle, cle)} : ce champ est obligatoire.")
+        _coherence(kind, valeurs, set(valeurs))
         existant = None if kind in NOMS_LIBRES else _doublon(snap, kind, cle, valeurs[cle])
         if existant is not None:
             raise EcritureRefusee(
@@ -973,11 +1068,12 @@ class Redacteur:
         ids = _valider(snap, "container", CHAMP_APPLICATION, "lien:application",
                        None, donnees.getlist("champ." + CHAMP_APPLICATION))
         ecrits = 0
-        for conteneur in stack.containers:
-            if _actuel(conteneur, CHAMP_APPLICATION, "lien:application") == ids:
-                continue
-            self._poser_rattachement(conteneur, ids, acteur)
-            ecrits += 1
+        with self.lot():
+            for conteneur in stack.containers:
+                if _actuel(conteneur, CHAMP_APPLICATION, "lien:application") == ids:
+                    continue
+                self._poser_rattachement(conteneur, ids, acteur)
+                ecrits += 1
         return ecrits
 
     def rattacher_application(self, snap, app, donnees, acteur="interface"):
@@ -1054,14 +1150,20 @@ class Redacteur:
                                   "du formulaire. Recharger la fiche.")
         valeurs = {clef: _valider(snap, pattes[clef].kind, "Usage", "texte", brut, [])
                    for clef, brut in recus.items()}
-        ecrits = 0
+        ecrits, conflits = [], []
         for clef, valeur in valeurs.items():
             objet = pattes[clef]
-            if valeur == _actuel(objet, "Usage", "texte"):
+            actuel, avant = _actuel(objet, "Usage", "texte"), donnees.get(f"avant.{clef}")
+            if valeur == actuel or avant is not None and (valeur or "") == avant.strip():
                 continue
+            if avant is not None and avant.strip() != (actuel or ""):
+                conflits.append(f"usage de {objet.name}")
+            ecrits.append((objet, valeur))
+        if conflits:
+            raise EcritureRefusee(conflit(conflits))
+        for objet, valeur in ecrits:
             self._ecrire(objet.kind, objet.id, {"Usage": valeur}, acteur)
-            ecrits += 1
-        return ecrits
+        return len(ecrits)
 
     # -- modification --------------------------------------------------------
 
@@ -1114,6 +1216,8 @@ class Redacteur:
             changements.append(Changement(champ, descr["valeur"], nouveau))
             payload[champ] = _payload(descr["widget"], nouveau)
 
+        nouveaux = {c.champ: c.apres for c in changements}
+        _coherence(obj.kind, {**obj.row, **nouveaux}, set(nouveaux))
         if not payload or simulation:
             return changements
 

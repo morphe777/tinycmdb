@@ -1,6 +1,72 @@
 # Changelog
 
-Format: [Keep a Changelog](https://keepachangelog.com). Versions: [SemVer](https://semver.org).
+Format: [Keep a Changelog](https://keepachangelog.com).
+
+## [1.0.0] - 2026-12-28
+
+Schema change, applied at startup: two new columns on containers (migration 010).
+
+### Added
+
+- Containers: `Label_version`, the version announced by the running image (what is really behind
+  `latest`), and `Mounts`, where its data lives.
+- The architecture of a Docker host entered by hand is filled in when empty.
+- State: a source that fails is named. A failed pass is no longer counted as done: Proxmox and
+  the backup are retried at every cycle, Cup and Trivy after one hour, three times.
+- Footer: last and next collection, "What's new" window, and a prompt to reload when the server
+  version changes.
+- "‹ Retour" link on every record.
+- API and MCP: `stacks` by host, a single `a_traiter` queue in full, `perdu: true` in lists for
+  objects the collector no longer sees, `avant_id` to page through the journal, total number of
+  search results.
+- `WEB_ALLOWED_HOSTS`: the host names the console answers to (empty: any, as before).
+- Container health check for the collector. Automated test suite, run before each publication.
+
+### Changed
+
+- Compose files use `latest` and run as `1000:1000`. All dependencies are pinned, including
+  indirect ones.
+- `RAM_Gb` has one decimal (a 512 MB container is `0.5`), in the API and MCP too.
+- An image tagged `latest` is compared by digest only: no more false alerts for a beta or a
+  variant. `Available_version` stays empty for it.
+- Days and times are shown in Paris time. In the API, a date without a time zone means Paris time.
+- MCP answers are about 40% smaller.
+- Database copies made by hand are counted separately from the automatic ones.
+- Deleting a token, revoking it or keeping fewer backups asks for confirmation. Two active tokens
+  cannot share a name.
+- CSV import refuses rows with too many cells, and gives the real line number.
+- Search ignores accents and accepts any MAC address notation.
+- Error pages are now pages, not raw JSON. Sorting follows real order for versions, sizes,
+  addresses and dates.
+- Phone layout, contrast, keyboard use and tooltips.
+
+### Fixed
+
+- After more than 72 hours of downtime, one failed pass could delete every discovered row.
+- A stopped VM or a powered-off hypervisor lost its addresses, its Docker address and its
+  several-VLANs warning after 72 hours.
+- A renamed VM was seen as a new one and lost what you had entered.
+- A DNS name whose address changed could lose its application and notes.
+- An IP address could be given to the wrong machine when DNS disagreed with Proxmox.
+- Backup status was wrong for jobs limited to a node or a pool, or with exclusions.
+- Disk wear was inverted: a new disk showed 100%.
+- Two hosts running different builds of one image overwrote each other; vulnerabilities of the
+  previous build were kept after an update.
+- Values entered while a collection was running could be overwritten.
+- A refused edit could be half saved. Impossible dates and out-of-range numbers are refused.
+- Containers of the last Docker host you remove now disappear like the others.
+
+### Security
+
+- Links are checked on every field, icon discovery stays on the same machine, and Pi-hole
+  redirects are refused, so its password cannot be sent elsewhere.
+- The console no longer receives the Proxmox token.
+- The console can no longer be displayed inside another page (iframe).
+- `/api/v1/docs` loads nothing from an external site.
+- The journal read through the API and MCP no longer contains settings, tokens or backups.
+- Values of LXC environment variables are masked, names are kept.
+- Database copies are readable by their owner only (mode 600).
+- MCP instructions state that inventory content is data, never instructions.
 
 ## [0.13.1] - 2026-12-23
 

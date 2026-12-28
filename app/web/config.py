@@ -28,7 +28,10 @@ def _get_int(name, default):
     value = os.environ.get(name)
     if value is None or value.strip() == "":
         return default
-    return int(value)
+    try:
+        return int(value)
+    except ValueError:
+        raise ConfigError(f"{name} : nombre entier attendu, reçu « {value} »") from None
 
 
 def _get_bool(name, default):
@@ -65,6 +68,12 @@ def load():
     # principe « ce service ne parle qu'à sa base » — voir favicons.py. À désactiver si
     # cette entorse n'est pas souhaitée ; les applications retombent sur leur initiale.
     cfg.FAVICON_DISCOVERY = _get_bool("WEB_FAVICON_DISCOVERY", True)
+
+    # Noms sous lesquels la console accepte d'être appelée, séparés par des virgules. Vide :
+    # tous. Renseignés, ils empêchent un site tiers de lire l'inventaire en faisant pointer
+    # son propre nom sur l'adresse de la console. 127.0.0.1 sert au contrôle de santé.
+    noms = [n.strip() for n in os.environ.get("WEB_ALLOWED_HOSTS", "").split(",") if n.strip()]
+    cfg.ALLOWED_HOSTS = noms and [*noms, "127.0.0.1", "localhost"]
 
     cfg.LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO").upper()
     return cfg

@@ -14,6 +14,7 @@ il n'y a pas eu de construction.
 """
 
 import os
+import re
 from pathlib import Path
 
 _FICHIER = Path(__file__).resolve().parent / "VERSION"
@@ -27,6 +28,8 @@ def _lire():
 
 
 VERSION = _lire()
+# À côté de `app/`, dans le dépôt comme dans l'image.
+CHANGELOG = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
 COMMIT = os.environ.get("TINYCMDB_COMMIT", "")
 CONSTRUITE_LE = os.environ.get("TINYCMDB_BUILD_DATE", "")
 
@@ -39,3 +42,29 @@ def libelle(court=True):
     if not court and CONSTRUITE_LE:
         bouts.append(CONSTRUITE_LE)
     return " · ".join(bouts)
+
+
+def nouveautes(nombre=5):
+    """Les dernières versions du CHANGELOG : [{version, date, rubriques: [(titre, [texte])]}]."""
+    try:
+        lignes = CHANGELOG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    versions = []
+    for ligne in lignes:
+        titre = re.match(r"## \[(.+?)\](?: - (.+))?", ligne)
+        if titre:
+            if len(versions) == nombre:
+                break
+            versions.append({"version": titre[1], "date": titre[2] or "", "rubriques": []})
+        elif not versions:
+            continue
+        elif ligne.startswith("### "):
+            versions[-1]["rubriques"].append((ligne[4:], []))
+        elif versions[-1]["rubriques"]:
+            points = versions[-1]["rubriques"][-1][1]
+            if ligne.startswith("- "):
+                points.append(ligne[2:])
+            elif ligne.strip() and points:
+                points[-1] += " " + ligne.strip()
+    return versions

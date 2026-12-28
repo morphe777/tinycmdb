@@ -3,7 +3,7 @@
   <tbody>
   {% for e in (entrees if entrees is defined else journal) %}
   <tr class="{{ 'ligne-crit' if e.action == 'suppression' }}">
-    <td class="mono">{{ e.quand[:19]|replace('T', ' ') }}</td>
+    <td class="mono" data-tri="{{ e.quand }}">{{ e.quand|datefr('%d/%m/%Y %H:%M:%S') }}</td>
     <td><a href="/admin/journal?acteur={{ e.acteur|urlencode }}">{{ e.acteur }}</a></td>
     <td>{{ e.action }}</td>
     <td>

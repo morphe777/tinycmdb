@@ -90,14 +90,28 @@ def _lire_csv(texte):
     texte = texte.lstrip("﻿").strip()
     if not texte:
         raise ErreurDonnee("Le CSV est vide.")
+    entete, lignes, debut = None, [], 1
     premiere = texte.splitlines()[0]
     delimiteur = max((";", ",", "\t"), key=premiere.count)
-    lecteur = csv.reader(io.StringIO(texte), delimiter=delimiteur)
-    lignes = [l for l in lecteur if any(c.strip() for c in l)]
-    entete = [c.strip() for c in lignes[0]]
-    if len(set(entete)) != len(entete):
-        raise ErreurDonnee("Deux colonnes portent le même nom.")
-    return entete, [dict(zip(entete, l + [""] * (len(entete) - len(l)))) for l in lignes[1:]]
+    # `strict` : un guillemet mal fermé avalerait sans un mot tout ce qui le suit.
+    lecteur = csv.reader(io.StringIO(texte), delimiter=delimiteur, strict=True)
+    try:
+        for cellules in lecteur:
+            if entete is None:
+                entete = [c.strip() for c in cellules]
+                if len(set(entete)) != len(entete):
+                    raise ErreurDonnee("Deux colonnes portent le même nom.")
+            elif any(c.strip() for c in cellules):
+                while len(cellules) > len(entete) and not cellules[-1].strip():
+                    cellules.pop()  # les `;` qu'un tableur ajoute en fin de ligne
+                if len(cellules) > len(entete):
+                    raise ErreurDonnee(f"Ligne {debut} : {len(cellules)} cellules pour "
+                                       f"{len(entete)} colonnes.")
+                lignes.append((debut, dict(zip(entete, cellules + [""] * (len(entete) - len(cellules))))))
+            debut = lecteur.line_num + 1
+    except csv.Error as exc:
+        raise ErreurDonnee(f"CSV illisible à partir de la ligne {debut} : {exc}.") from exc
+    return entete, lignes
 
 
 def _vers_formulaire(snap, kind, descripteurs, cellules):
@@ -121,12 +135,13 @@ def _vers_formulaire(snap, kind, descripteurs, cellules):
         elif widget in ecriture.LIENS:
             cible = ecriture.LIENS[widget]
             par_nom = {o.name.lower(): o.id for o in snap.by_kind.get(cible, {}).values()}
-            for v in brut.split("|"):
+            # Un nom peut contenir le séparateur : la cellule entière d'abord.
+            for v in [brut] if brut.strip().lower() in par_nom else brut.split("|"):
                 v = v.strip()
                 if not v:
                     continue
                 ident = par_nom.get(v.lower())
-                if ident is None and v.isdigit():
+                if ident is None and v.isdecimal():
                     ident = int(v)
                 if ident is None:
                     raise ecriture.EcritureRefusee(
@@ -147,14 +162,14 @@ def traiter_import(snap, redacteur, kind, texte, simulation):
     inconnues = [c for c in entete if c not in connues]
     par_cle = {(o.get(t.cle) or "").strip().lower(): o for o in snap.by_kind.get(kind, {}).values()}
     rapport = []
-    for n, cellules in enumerate(lignes, start=2):
+    for n, cellules in lignes:
         entree = {"ligne": n, "nom": cellules.get(t.cle) or cellules.get("id"), "action": None,
                   "details": [], "obj": None}
         try:
             obj = None
             ident = (cellules.get("id") or "").strip()
             if ident:
-                if not ident.isdigit():
+                if not ident.isdecimal():
                     raise ecriture.EcritureRefusee(f"id « {ident} » invalide")
                 obj = snap.get(kind, int(ident))
                 if obj is None:
@@ -201,6 +216,9 @@ def traiter_import(snap, redacteur, kind, texte, simulation):
 
 
 # --------------------------------------------------------------------------- routes
+
+CONFIRMER = "Cocher la case de confirmation."
+
 
 def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_origine, cfg):
     r = APIRouter(prefix="/admin")
@@ -249,6 +267,9 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
     # -- listes --------------------------------------------------------------
     @r.get("/listes")
     def listes(request: Request, table: str = Query("node")):
+        return page_listes(request, table)
+
+    def page_listes(request, table, saisie=None, **contexte):
         toutes = depot.champs_a_options()
         # Un onglet par table qui A des listes, et seulement celles-là : un onglet qui
         # n'ouvre sur rien ne sert qu'à faire chercher ce qu'il devrait contenir. Un champ
@@ -272,7 +293,7 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
                             "options": options})
         return page(request, "listes.html", table=table, tables=tables, groupes=groupes,
                     couleurs=[(c, store._teinte(c)) for c in modele.COULEURS],
-                    store_teinte=store._teinte)
+                    store_teinte=store._teinte, saisie=saisie or {}, **contexte)
 
     @r.post("/listes/ajouter")
     async def ajouter_option(request: Request):
@@ -282,7 +303,7 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
         try:
             depot.ajouter_option(table, champ, f.get("valeur"), f.get("couleur"), ACTEUR)
         except (ErreurDonnee, KeyError) as exc:
-            return _retour(retour, erreur=str(exc))
+            return page_listes(request, table, f, erreur=str(exc), status_code=400)
         return _retour(retour, ok=f"Option « {f.get('valeur')} » ajoutée à {champ}.")
 
     @r.post("/listes/{ident}/modifier")
@@ -323,6 +344,9 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
     # -- champs personnalisés ------------------------------------------------
     @r.get("/champs")
     def champs(request: Request):
+        return page_champs(request)
+
+    def page_champs(request, saisie=None, **contexte):
         snap = data.get()
         par_table = []
         for kind, t in modele.TABLES.items():
@@ -331,7 +355,8 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
                 persos.append({**p, "type_libelle": modele.TYPES_PERSO.get(p["type"], p["type"])})
             par_table.append({"kind": kind, "libelle": t.libelle, "perso": persos,
                               "natifs": [c.nom for c in t.champs if c.type != "inverse"]})
-        return page(request, "champs.html", par_table=par_table, types=modele.TYPES_PERSO)
+        return page(request, "champs.html", par_table=par_table, types=modele.TYPES_PERSO,
+                    saisie=saisie or {}, **contexte)
 
     @r.post("/champs/ajouter")
     async def ajouter_champ(request: Request):
@@ -339,7 +364,7 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
         try:
             depot.ajouter_champ(f.get("table"), f.get("nom"), f.get("type"), f.get("aide"), ACTEUR)
         except (ErreurDonnee, KeyError) as exc:
-            return _retour("/admin/champs", erreur=str(exc))
+            return page_champs(request, f, erreur=str(exc), status_code=400)
         message = f"Champ « {f.get('nom')} » ajouté."
         if f.get("type") in ("select", "multi"):
             message += " Ses options se créent dans Listes."
@@ -367,7 +392,7 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
     async def supprimer_champ(request: Request, ident: int):
         f = await formulaire(request)
         if f.get("confirme") != "1":
-            return _retour("/admin/champs", erreur="Cocher la case de confirmation.")
+            return _retour("/admin/champs", erreur=CONFIRMER)
         try:
             n = depot.supprimer_champ(ident, ACTEUR)
         except ErreurDonnee as exc:
@@ -440,21 +465,27 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
     # -- sauvegardes ---------------------------------------------------------
     @r.get("/sauvegardes")
     def sauvegardes(request: Request):
+        return page_sauvegardes(request)
+
+    def page_sauvegardes(request, saisie=None, **contexte):
         import os
+        saisie = saisie or {}
         base = cfg.DB_PATH
         taille = os.path.getsize(base) if os.path.exists(base) else 0
         return page(request, "sauvegardes.html", copies=sauvegarde.lister(cfg.BACKUP_DIR),
                     dossier=cfg.BACKUP_DIR, base=base, taille_base=taille,
-                    intervalle=depot.parametre_entier("sauvegarde_intervalle_heures", 24),
-                    conservation=depot.parametre_entier("sauvegarde_conservation", 14),
-                    journal_jours=depot.parametre_entier("journal_conservation_jours", 365))
+                    **{nom: saisie.get(cle, depot.parametre_entier(cle, defaut)) for nom, cle, defaut in (
+                        ("intervalle", "sauvegarde_intervalle_heures", 24),
+                        ("conservation", "sauvegarde_conservation", 14),
+                        ("journal_jours", "journal_conservation_jours", 365))}, **contexte)
 
     @r.post("/sauvegardes/maintenant")
     async def sauvegarder(request: Request):
         await formulaire(request)
         try:
             chemin = sauvegarde.sauvegarder(cfg.DB_PATH, cfg.BACKUP_DIR,
-                                            depot.parametre_entier("sauvegarde_conservation", 14))
+                                            depot.parametre_entier("sauvegarde_conservation", 14),
+                                            manuelle=True)
         except Exception as exc:
             logger.exception("Sauvegarde manuelle en échec")
             return _retour("/admin/sauvegardes", erreur=f"Sauvegarde impossible : {exc}")
@@ -468,11 +499,20 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
         for cle, minimum in (("sauvegarde_intervalle_heures", 0), ("sauvegarde_conservation", 1),
                              ("journal_conservation_jours", 0)):
             v = _int(f.get(cle))
-            if v is None or v < minimum:
-                return _retour("/admin/sauvegardes", erreur=f"{cle} : entier ≥ {minimum} attendu.")
+            if v is None or not minimum <= v <= 36500:
+                return _retour("/admin/sauvegardes",
+                               erreur=f"{cle} : entier de {minimum} à 36500 attendu.")
             valeurs[cle] = v
-        for cle, v in valeurs.items():
-            depot.definir_parametre(cle, v, ACTEUR)
+        en_trop = len(sauvegarde.en_trop(cfg.BACKUP_DIR, valeurs["sauvegarde_conservation"]))
+        if en_trop > 0 and f.get("confirme") != "1":
+            return page_sauvegardes(request, valeurs, a_confirmer=en_trop, status_code=400,
+                                    erreur="Réglages non enregistrés : confirmation attendue.")
+        try:
+            with redacteur.lot():
+                for cle, v in valeurs.items():
+                    depot.definir_parametre(cle, v, ACTEUR)
+        except ecriture.EcritureImpossible as exc:
+            return _retour("/admin/sauvegardes", erreur=f"Réglages non enregistrés : {exc}")
         sauvegarde.rotation(cfg.BACKUP_DIR, valeurs["sauvegarde_conservation"])
         return _retour("/admin/sauvegardes", ok="Réglages enregistrés.")
 
@@ -558,7 +598,8 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
 
     @r.post("/jetons/{ident}/revoquer")
     async def revoquer(request: Request, ident: int):
-        await formulaire(request)
+        if (await formulaire(request)).get("confirme") != "1":
+            return _retour("/admin/jetons", erreur=CONFIRMER)
         try:
             depot.revoquer_jeton(ident, ACTEUR)
         except ErreurDonnee as exc:
@@ -567,7 +608,8 @@ def creer_routeur(data, redacteur, templates, render, lire_formulaire, meme_orig
 
     @r.post("/jetons/{ident}/supprimer")
     async def supprimer_jeton(request: Request, ident: int):
-        await formulaire(request)
+        if (await formulaire(request)).get("confirme") != "1":
+            return _retour("/admin/jetons", erreur=CONFIRMER)
         try:
             depot.supprimer_jeton(ident, ACTEUR)
         except ErreurDonnee as exc:

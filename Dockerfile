@@ -41,6 +41,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Le code est dans l'image. Pour développer sans reconstruire, remonter ./app par-dessus :
 # voir compose.override.yaml.example.
 COPY app/ /app/
+# Affiché par la console (« Nouveautés »), à la même place relative que dans le dépôt.
+COPY CHANGELOG.md /CHANGELOG.md
 
 # Injectés par la CI depuis l'étiquette git. Ce sont eux, et non le fichier VERSION,
 # qui disent si le conteneur qui tourne est bien celui qu'on vient de publier : un
@@ -62,7 +64,10 @@ ENV TINYCMDB_BUILD_DATE=$TINYCMDB_BUILD_DATE
 # répertoire côté hôte doit appartenir à l'UID 1000 — voir README, « Installation ».
 RUN mkdir -p /cache /signal /data && chown tinycmdb:tinycmdb /cache /signal /data
 
-USER tinycmdb
+USER 1000:1000
+
+# Collecteur figé : visible dans `docker ps`. La console a sa propre sonde, voir compose.yaml.
+HEALTHCHECK --interval=5m --timeout=10s --start-period=1m CMD ["python", "-m", "signaux"]
 
 ENV PYTHONUNBUFFERED=1
 

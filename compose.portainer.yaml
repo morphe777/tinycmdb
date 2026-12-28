@@ -16,15 +16,16 @@
 # DOCKER_HOSTS, ou les deux. Tout le reste a une valeur par défaut utilisable.
 
 x-tinycmdb: &tinycmdb
-  image: ghcr.io/morphe777/tinycmdb:0.13.1
+  image: ghcr.io/morphe777/tinycmdb:latest
   restart: unless-stopped
+  user: "1000:1000"
   networks: [tinycmdb]
   logging:
     driver: json-file
     options:
       max-size: "10m"
       max-file: "3"
-  environment:
+  environment: &environnement
     # -- Base : le fichier SQLite, dans le répertoire monté en /data
     TINYCMDB_DB: /data/tinycmdb.db
 
@@ -48,12 +49,14 @@ x-tinycmdb: &tinycmdb
 
     # -- Console
     WEB_FAVICON_DISCOVERY: ${WEB_FAVICON_DISCOVERY:-true}
+    WEB_ALLOWED_HOSTS: ${WEB_ALLOWED_HOSTS:-}
 
     # -- Cadences
     INTERVAL_CONTAINERS: ${INTERVAL_CONTAINERS:-900}
     INTERVAL_NODES: ${INTERVAL_NODES:-3600}
     INTERVAL_CUP: ${INTERVAL_CUP:-21600}
     INTERVAL_TRIVY: ${INTERVAL_TRIVY:-86400}
+    INTERVAL_DNS_USAGE: ${INTERVAL_DNS_USAGE:-21600}
     RETIRE_GRACE_HOURS: ${RETIRE_GRACE_HOURS:-72}
     RUN_ONCE: "false"
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -77,6 +80,10 @@ services:
     <<: *tinycmdb
     container_name: tinycmdb-console
     hostname: tinycmdb-console
+    environment:
+      <<: *environnement
+      # La console ne parle pas à Proxmox : elle n'a pas à en connaître le jeton.
+      PROXMOX_TOKEN: ""
     depends_on: [collector]
     volumes:
       - ${TINYCMDB_DATA:?TINYCMDB_DATA - repertoire de la base sur l hote}:/data

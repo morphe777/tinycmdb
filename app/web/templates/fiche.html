@@ -48,7 +48,7 @@
 
 {% block contenu %}
 <div class="page">
-  <p class="fil">{{ libelles[obj.kind] }}</p>
+  <p class="fil"><a class="retour" href="{{ LISTE_DE(obj) }}">‹ Retour</a> · {{ libelles[obj.kind] }}</p>
   <h1>{% if obj.kind == 'application' %}{{ m.appicon(obj) }}{% else %}{{ m.nature(obj) }}{% endif %}{{ obj.name }}</h1>
   {{ m.compte_rendu(enregistres, cree) }}
   {# Le compte rendu ci-dessus couvre déjà le cas où rien n'a bougé : deux bandeaux pour
@@ -281,7 +281,7 @@
     <h2>Interfaces réseau <span class="compte">{{ obj.pattes|length }}</span>
       {% if obj.multi_vlan %}{{ m.badge('multi-VLAN', 'warn' if obj.pattes_sans_usage else 'neutre') }}{% endif %}
     </h2>
-    {{ l.table_pattes(obj, edition) }}
+    {{ l.table_pattes(obj, edition, usages) }}
     {% if edition %}
     <div class="barre-form"><button type="submit" class="bouton bouton-primaire">Enregistrer</button></div>
     {% endif %}

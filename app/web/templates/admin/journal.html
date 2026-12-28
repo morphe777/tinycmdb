@@ -2,9 +2,6 @@
 {% block titre %}Journal — Administration{% endblock %}
 {% block titre_admin %}Journal{% endblock %}
 
-{% set tables = {'': 'toutes', 'node': 'Nœuds', 'container': 'Conteneurs', 'image': 'Images',
-                 'ipam': 'Adresses IP', 'vlan': 'VLAN', 'application': 'Applications'} %}
-
 {% block admin %}
 <p class="intro">Chaque écriture de l'interface, de l'API et du serveur MCP, champ par champ.
   Les créations et suppressions du collecteur. Les changements de listes, de champs, de
@@ -14,7 +11,8 @@
 <form method="get" action="/admin/journal" class="ligne-form filtres">
   <label>Table
     <select name="table">
-      {% for k, libelle in tables.items() %}<option value="{{ k }}" {{ 'selected' if k == table }}>{{ libelle }}</option>{% endfor %}
+      <option value="">toutes</option>
+      {% for k, libelle in TABLES.items() %}<option value="{{ k }}" {{ 'selected' if k == table }}>{{ libelle }}</option>{% endfor %}
     </select>
   </label>
   <label>Auteur <input type="text" name="acteur" value="{{ acteur }}" placeholder="interface, api:…, mcp:…, collecteur"></label>

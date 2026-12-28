@@ -7,6 +7,8 @@ Docker, scans your images, and gives people and AI agents one place to read the 
 
 <br clear="left">
 
+![Dashboard: exposure, action queues and hypervisor capacity](docs/dashboard.png)
+
 Homelab inventories decay because a script overwrites what you typed and you never
 notice. TinyCMDB marks each field as *automatic* or *manual*, and only lets you edit the
 ones the collector will never rewrite.
@@ -36,6 +38,15 @@ infrastructure. It is built for a few hundred rows, not for an enterprise: no ti
 no approval workflow, no multi-tenancy.
 
 The interface and code comments are in French.
+
+<details>
+<summary>More screenshots (invented data)</summary>
+
+![Infrastructure: guests by hypervisor](docs/infrastructure.png)
+
+![A VLAN and its occupancy grid](docs/vlan.png)
+
+</details>
 
 ## Install
 
@@ -79,7 +90,8 @@ explains every variable. Scans are off by default: enable them with `TRIVY_ENABL
 
 > [!WARNING]
 > The console has no login. Never publish it on `0.0.0.0`: keep it on a management
-> network, or behind a reverse proxy that controls access.
+> network, or behind a reverse proxy that controls access. Set `WEB_ALLOWED_HOSTS` to the
+> name you open it with, so that no other website can reach it through your browser.
 
 **3. Start**
 
@@ -111,7 +123,8 @@ at the node's `Docker_IP`, else at its only known address, else by name. If you 
 | **Enriched** | Computed by the collector, even on a row you created. Not editable. |
 | **Manual** | Yours. The collector never touches it. |
 
-- **Rows you create are protected.** The collector never deletes them.
+- **Rows you create are protected.** The collector never deletes them. Apart from *enriched*
+  fields, it only fills in the architecture of a Docker host, when you left it empty.
 - **What disappears is deleted** after 72 hours (`RETIRE_GRACE_HOURS`). The *État*
   screen shows what is about to go, and the journal keeps a full copy of deleted rows.
 - **A stack is a Docker Compose project**, detected automatically. **An application is
@@ -144,22 +157,30 @@ change.
 ## Backup and restore
 
 A verified copy of the database is written to `data/backups/` every 24 hours, and the
-last 14 are kept. Include that directory in your host's backups. To restore one:
+last 14 are kept. Copies you make by hand are counted separately. Include that directory in
+your host's backups. To restore one:
 
 ```bash
 docker compose stop
 cd data
-cp tinycmdb.db tinycmdb.db.before-restore
+mkdir before-restore && mv tinycmdb.db* before-restore/    # -wal and -shm go with their file
 cp backups/<the-copy-you-want>.db tinycmdb.db
-rm -f tinycmdb.db-wal tinycmdb.db-shm    # required: they belong to the old file
+sudo chown 1000:1000 tinycmdb.db
 cd .. && docker compose start
 ```
 
 ## Updating
 
 Images are published for `amd64` and `arm64` on `ghcr.io/morphe777/tinycmdb` and Docker
-Hub. Pin a version rather than `latest`, and back up first: schema changes are applied
-at startup. Read the [changelog](CHANGELOG.md) before upgrading.
+Hub. The compose files follow `latest`. Read the [changelog](CHANGELOG.md), take a backup
+(*Administration → Sauvegardes*), since schema changes are applied at startup, then:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+To go back, replace `latest` with the previous version number, and restore the backup you took
+if the changelog mentions a schema change.
 
 ## Development
 
@@ -169,12 +190,21 @@ docker compose up -d --build
 docker compose restart web                                # after a change
 ```
 
+Run the tests, with invented data and no network access:
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m playwright install chromium           # optional: browser tests
+.venv/bin/python -m pytest tests
+```
+
 | Path | Role |
 |---|---|
 | `app/collector/` | Discovery; one file per source in `sources/` |
 | `app/cmdb/` | Data model, SQLite storage, migrations |
 | `app/web/` | Console, API and MCP server |
 | `app/web/schema.py` | Who owns each field; update it when the collector changes |
+| `tests/` | Test suite, browser included, run before every image is published |
 
 ## About
 

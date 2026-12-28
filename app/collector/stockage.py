@@ -21,6 +21,8 @@ pendant ce temps bloquerait la console pendant des minutes.
 import logging
 from datetime import datetime, timezone
 
+from cmdb.depot import CLE_CYCLE, CLE_REPRISE
+
 logger = logging.getLogger("cmdb.stockage")
 
 ACTEUR = "collecteur"
@@ -38,6 +40,41 @@ MUETS = frozenset({"Last_seen", "Last_scan", "IP_int", "CVE_critical", "CVE_high
 class Stockage:
     def __init__(self, depot):
         self.depot = depot
+        self.reprise = None  # retour après un arrêt du collecteur, voir `demarrer`
+
+    def horodater(self, cle=CLE_CYCLE):
+        """Signe de vie du collecteur, à chaque cycle ; ou date d'une passe (CLE_CONTENEURS)."""
+        try:
+            self.depot.definir_parametre(cle, datetime.now(timezone.utc).isoformat(), None)
+        except Exception:  # base verrouillée, disque plein : la collecte continue (règle 8)
+            logger.exception("Signe de vie du collecteur non enregistré")
+
+    def demarrer(self, marge_heures):
+        """Au démarrage : si le collecteur est resté arrêté plus de `marge_heures`, le délai de
+        grâce repart de maintenant. Après une coupure générale de quatre jours, un hôte qui
+        revient dix minutes après lui perdrait sinon ses conteneurs et leurs saisies.
+
+        Seul son propre arrêt compte : une source muette pendant qu'il tourne finit bien en
+        disparition, quel que soit le nombre de redémarrages. L'instant est gardé en base, un
+        second redémarrage ne l'oublie pas."""
+        now = datetime.now(timezone.utc)
+        dernier = self.depot.parametre(CLE_CYCLE)
+        if dernier:
+            arret = (now - datetime.fromisoformat(dernier)).total_seconds() / 3600
+            if arret > marge_heures:
+                logger.info("Collecteur arrêté %.1f h : délai de suppression reparti de zéro", arret)
+                self.depot.definir_parametre(CLE_REPRISE, now.isoformat(), ACTEUR)
+        self.horodater()
+        reprise = self.depot.parametre(CLE_REPRISE)
+        self.reprise = datetime.fromisoformat(reprise) if reprise else None
+
+    def reporter_saisies(self, kind, source, cible, champs):
+        """Copie sur `cible` ce que l'utilisateur a saisi sur `source`, là où `cible` est vide.
+        `champs` : les champs manuels de la table ; les champs personnalisés suivent."""
+        noms = [*champs, *(p["nom"] for p in self.depot.champs_perso(kind))]
+        valeurs = {n: source[n] for n in noms if source.get(n) and not cible.get(n)}
+        if valeurs:
+            self.update_row(kind, cible["id"], valeurs, avant=cible)
 
     def fetch_all(self, kind):
         """Toutes les lignes d'une table."""
@@ -67,6 +104,22 @@ class Stockage:
             return self.depot.modifier(kind, row_id, fields, creer_options=True)
         return self.depot.modifier(kind, row_id, fields, acteur=ACTEUR, creer_options=True,
                                    avant=avant, muets=MUETS)
+
+    def conserver(self, kind, rows):
+        """Tient pour vues des lignes que leur source ne peut pas montrer en ce moment (hôte
+        éteint, VM arrêtée, Pi-hole muet) : ne pas voir n'est pas constater une absence. Leur
+        `Last_seen` veut dire « vue, ou tenue » ; ni le sursis ni la suppression ne s'y
+        trompent."""
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            with self.depot.transaction():
+                for row in rows:
+                    self.update_row(kind, row["id"], {"Last_seen": now})
+        except Exception:
+            logger.exception("Lignes %s non conservées ce passage", kind)
+            return
+        for row in rows:
+            row["Last_seen"] = now
 
     def delete_row(self, kind, row_id):
         self.depot.supprimer(kind, row_id, acteur=ACTEUR)
@@ -155,6 +208,8 @@ class Stockage:
             if not last_seen:
                 continue
             seen_at = datetime.fromisoformat(last_seen.replace("Z", "+00:00"))
+            if self.reprise:
+                seen_at = max(seen_at, self.reprise)
             age_hours = (now - seen_at).total_seconds() / 3600
             if age_hours < grace_hours:
                 continue

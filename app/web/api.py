@@ -8,21 +8,23 @@ entre au journal sous le nom du jeton.
 
 L'API ne supprime rien : la suppression d'une ligne reste un geste de l'interface.
 
-La documentation interactive est servie par FastAPI, sans jeton : /api/v1/docs, et le
-schéma OpenAPI sous /api/v1/openapi.json. Ils décrivent les routes, pas l'inventaire — le
+La documentation interactive est servie sans jeton, et sans rien charger d'un site
+externe : /api/v1/docs (scripts dans static/swagger-ui-*), et le schéma OpenAPI sous /api/v1/openapi.json. Ils décrivent les routes, pas l'inventaire — le
 bouton « Authorize » de la page permet ensuite d'essayer chaque route avec un jeton.
 """
 
 import json
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, Response
 from cmdb.depot import BaseInaccessible
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import JSONResponse, PlainTextResponse
 
 import version
 
 from . import ecriture, exposition, store
 
+SWAGGER = "/static/swagger-ui-5.36.0"
 TYPES_DOC = "noeud, conteneur, image, ip, vlan, application, cpu, composant, dns, interface"
 
 INVITE = ("Jeton requis : en-tête « Authorization: Bearer <jeton> ». Les jetons se créent "
@@ -63,7 +65,7 @@ def creer(data, redacteur):
                      "adresses IP, VLAN, applications, processeurs, composants matériels, DNS locaux, "
                      "interfaces réseau."
                      "\n\n" + INVITE),
-        docs_url="/docs", redoc_url=None, openapi_url="/openapi.json",
+        docs_url=None, redoc_url=None, openapi_url="/openapi.json",
     )
 
     @api.exception_handler(BaseInaccessible)
@@ -96,6 +98,12 @@ def creer(data, redacteur):
             raise HTTPException(status_code=400, detail=str(exc))
         raise HTTPException(status_code=503, detail=f"La base a refusé l'écriture : {exc}")
 
+    @api.get("/docs", include_in_schema=False)
+    def documentation():
+        return get_swagger_ui_html(
+            openapi_url="/api/v1/openapi.json", title="TinyCMDB : API", swagger_favicon_url="/static/favicon.svg",
+            swagger_js_url=f"{SWAGGER}/swagger-ui-bundle.js", swagger_css_url=f"{SWAGGER}/swagger-ui.css")
+
     @api.get("/", summary="Point d'entrée : version, types, liens utiles")
     def index(jeton=Depends(lecture)):
         return {
@@ -122,13 +130,19 @@ def creer(data, redacteur):
             raise HTTPException(status_code=404, detail=str(exc))
 
     @api.get("/recherche", summary="Recherche plein texte dans tout l'inventaire")
-    def recherche(q: str = Query(..., min_length=2), jeton=Depends(lecture)):
-        return [exposition.resume(o) for o in snap().search(q)]
+    def recherche(reponse: Response, q: str = Query(..., min_length=2), jeton=Depends(lecture)):
+        """Au plus 60 objets ; l'en-tête `X-Total-Count` donne le nombre total."""
+        trouves = snap().search(q)
+        reponse.headers["X-Total-Count"] = str(len(trouves))
+        return [exposition.resume(o) for o in trouves[:store.MAX_RESULTATS]]
 
     @api.get("/stacks", summary="Les stacks Docker Compose, leurs applications et leur criticité")
-    def stacks(jeton=Depends(lecture)):
-        s = snap()
-        return [exposition.stack(s, st) for st in sorted(s.stacks, key=lambda st: st.key.lower())]
+    def stacks(hote: str | None = Query(None, description="nom d'un nœud : ses stacks seulement"),
+               jeton=Depends(lecture)):
+        try:
+            return exposition.stacks(snap(), hote)
+        except exposition.Introuvable as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     @api.get("/stacks/{cle:path}", summary="Une stack, par sa clé « hôte/nom »")
     def une_stack(cle: str, jeton=Depends(lecture)):
@@ -155,8 +169,12 @@ def creer(data, redacteur):
         return {"conteneurs_modifies": n, "stack": exposition.stack(s, s.stacks_by_key[cle])}
 
     @api.get("/a-traiter", summary="Ce qui demande une action, du plus urgent au moins urgent")
-    def a_traiter(jeton=Depends(lecture)):
-        return exposition.a_traiter(snap())
+    def a_traiter(file: str | None = Query(None, description="`cle` d'une file : elle seule, avec tous ses objets"),
+                  jeton=Depends(lecture)):
+        try:
+            return exposition.a_traiter(snap(), file)
+        except exposition.Introuvable as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
 
     @api.get("/sursis", summary="Lignes que le collecteur ne revoit plus, avant leur suppression")
     def sursis(jeton=Depends(lecture)):
@@ -170,11 +188,12 @@ def creer(data, redacteur):
     def journal(type: str | None = Query(None, description=TYPES_DOC),
                 id: int | None = Query(None, description="identifiant de l'objet (avec type)"),
                 acteur: str | None = Query(None, description="interface, collecteur, api:<jeton>, mcp:<jeton>…"),
-                depuis: str | None = Query(None, description="date ISO 8601 : entrées postérieures seulement"),
+                depuis: str | None = Query(None, description="date ISO 8601 : entrées postérieures seulement. Sans fuseau : heure de Paris"),
                 champ: str | None = Query(None, description="nom exact d'un champ"),
+                avant_id: int | None = Query(None, description="suite de la lecture : l'`id` de la dernière entrée reçue"),
                 limite: int = Query(50, ge=1, le=500), jeton=Depends(lecture)):
         try:
-            return exposition.journal(data.depot, type, id, acteur, limite, depuis, champ)
+            return exposition.journal(data.depot, type, id, acteur, limite, depuis, champ, avant_id)
         except exposition.Introuvable as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

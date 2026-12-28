@@ -45,9 +45,7 @@ class Client:
         # et l'échec qui suit ne dirait rien de sa cause.
         reponse = self.session.post(f"{self.url}/api/auth", json={"password": self.mot_de_passe},
                                     timeout=TIMEOUT, allow_redirects=False)
-        if reponse.is_redirect:
-            raise PiholeErreur(f"{self.url} redirige vers {reponse.headers.get('Location')} : "
-                               "mettre cette adresse dans Administration → Pi-hole")
+        self._sans_redirection(reponse)
         if reponse.status_code == 401:
             raise PiholeErreur(f"{self.url} : mot de passe refusé")
         if reponse.status_code == 404:
@@ -70,8 +68,16 @@ class Client:
                 logger.debug("Fermeture de session Pi-hole en échec : %s", exc)
         self.session.close()
 
+    def _sans_redirection(self, reponse):
+        # La session voyage dans un en-tête : la suivre ailleurs la donnerait à qui répond.
+        if reponse.is_redirect:
+            raise PiholeErreur(f"{self.url} redirige vers {reponse.headers.get('Location')} : "
+                               "mettre cette adresse dans Administration → Pi-hole")
+
     def get(self, chemin, timeout=TIMEOUT, **params):
-        reponse = self.session.get(f"{self.url}/api/{chemin}", params=params, timeout=timeout)
+        reponse = self.session.get(f"{self.url}/api/{chemin}", params=params, timeout=timeout,
+                                   allow_redirects=False)
+        self._sans_redirection(reponse)
         if reponse.status_code in (401, 403):
             raise PiholeErreur(f"{self.url} : lecture de {chemin} refusée à ce mot de passe "
                                f"(HTTP {reponse.status_code})")

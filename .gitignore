@@ -18,6 +18,9 @@ dev-data/
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 dev.sh
 
 # Notes de travail pour l'IA : propres à un poste, hors dépôt

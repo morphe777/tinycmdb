@@ -12,7 +12,7 @@
   --surface-2: #e7edeb;
   --encre: #13201e;
   --encre-2: #4a5b58;
-  --encre-3: #74847f;
+  --encre-3: #596965;
   --trait: #d2dbd9;
   --trait-fort: #b4c2bf;
 
@@ -42,7 +42,7 @@
     --surface-2: #1e2827;
     --encre: #dfe8e6;
     --encre-2: #a3b3b0;
-    --encre-3: #7c8c89;
+    --encre-3: #8b9b98;
     --trait: #2a3634;
     --trait-fort: #3c4b49;
 
@@ -66,7 +66,7 @@
     --surface-2: #1e2827;
     --encre: #dfe8e6;
     --encre-2: #a3b3b0;
-    --encre-3: #7c8c89;
+    --encre-3: #8b9b98;
     --trait: #2a3634;
     --trait-fort: #3c4b49;
 
@@ -214,7 +214,8 @@ h2 .compte { font-weight: 400; font-size: 13px; color: var(--encre-3); }
 .file-crit .file-nombre { color: var(--crit); }
 .file-warn .file-nombre { color: var(--warn); }
 .file-unite { font-size: 12px; color: var(--encre-3); padding-right: 18px; min-width: 78px; }
-.file-vide { opacity: .52; }
+.file-vide .file-texte b { color: var(--encre-3); font-weight: 400; }
+.file-vide .file-bande { opacity: .4; }
 .file-vide .file-nombre { color: var(--encre-3); }
 
 /* ------------------------------------------------------------------ compteurs */
@@ -313,11 +314,12 @@ h1 .appicon { width: 30px; height: 30px; border-radius: 12px; font-size: 15px; m
 .badge-crit { background: var(--crit-doux); color: var(--crit); border-color: transparent; }
 .badge-warn { background: var(--warn-doux); color: var(--warn); border-color: transparent; }
 .badge-role { background: transparent; color: var(--encre-3); }
-/* Étiquette à la teinte de son option : fond très dilué, texte à la teinte pleine.
+/* Étiquette à la teinte de son option : fond très dilué, texte tiré vers l'encre pour rester
+   lisible quelle que soit la couleur choisie.
    color-mix garde la lisibilité sur les deux thèmes sans dupliquer la palette. */
 .badge-teinte {
   background: color-mix(in srgb, var(--teinte) 17%, transparent);
-  color: var(--teinte);
+  color: color-mix(in srgb, var(--teinte) 50%, var(--encre));
   border-color: color-mix(in srgb, var(--teinte) 32%, transparent);
 }
 
@@ -343,7 +345,7 @@ h1 .appicon { width: 30px; height: 30px; border-radius: 12px; font-size: 15px; m
 
 .cve { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cve b { font-weight: 600; }
-.cve i { color: var(--trait-fort); font-style: normal; margin: 0 2px; }
+.cve i { color: var(--encre-3); font-style: normal; margin: 0 2px; }
 .cve-crit { color: var(--crit); }
 .cve-high { color: var(--warn); }
 .cve-zero { color: var(--encre-3); }
@@ -722,7 +724,8 @@ a.case:hover { outline: 2px solid var(--encre); outline-offset: 1px; text-decora
     color: #0f1514;
   }
 }
-.case-network, .case-reserved { color: var(--encre-2); }
+.case-network { color: var(--encre-2); }
+.case-reserved { color: var(--encre); }
 .grille-legende i.case { width: 11px; height: 11px; aspect-ratio: auto; font-size: 0; }
 
 /* Les couleurs d'état viennent APRÈS la règle .case : à spécificité égale, c'est la
@@ -786,6 +789,7 @@ a.case:hover { outline: 2px solid var(--encre); outline-offset: 1px; text-decora
 .verdict-warn { border-left-color: var(--warn); }
 .verdict-ko { border-left-color: var(--crit); }
 .verdict-tete { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+.verdict-tete > div { min-width: 0; overflow-wrap: anywhere; }
 .verdict-tete b { display: block; font-size: 17px; letter-spacing: -.01em; }
 .verdict-tete span span, .verdict-tete div span { font-size: 13px; color: var(--encre-3); }
 .verdict-glyphe { display: inline-flex; width: 34px; height: 34px; flex: none; }
@@ -824,9 +828,9 @@ a.case:hover { outline: 2px solid var(--encre); outline-offset: 1px; text-decora
 }
 .bouton:hover { border-color: var(--manuel); color: var(--manuel); text-decoration: none; }
 .bouton-primaire {
-  background: var(--manuel); border-color: var(--manuel); color: #fff; font-weight: 550;
+  background: var(--manuel); border-color: var(--manuel); color: var(--surface); font-weight: 550;
 }
-.bouton-primaire:hover { filter: brightness(1.08); color: #fff; border-color: var(--manuel); }
+.bouton-primaire:hover { filter: brightness(1.08); color: var(--surface); border-color: var(--manuel); }
 .bouton-discret { margin-left: auto; font-size: 12.5px; padding: 6px 12px; font-weight: 400; }
 .bouton-discret + .aide { margin-left: 10px; }
 
@@ -875,6 +879,7 @@ a.case:hover { outline: 2px solid var(--encre); outline-offset: 1px; text-decora
   padding: 9px 11px; border: 1px solid var(--trait-fort); border-radius: 9px;
   background: var(--fond); color: var(--encre);
 }
+.tbl td.ligne-champ input { min-width: 160px; }
 .champ textarea, .ligne-champ textarea { resize: vertical; min-height: 78px; line-height: 1.5; }
 .champ input:focus, .champ select:focus, .champ textarea:focus,
 .ligne-champ input:focus, .ligne-champ select:focus, .ligne-champ textarea:focus {
@@ -1016,7 +1021,7 @@ a.case:hover { outline: 2px solid var(--encre); outline-offset: 1px; text-decora
    comme telle au survol, dans la couleur de la saisie manuelle qu'elle produira. */
 a.case-libre { cursor: pointer; }
 a.case-libre:hover {
-  background: var(--manuel); color: rgba(255, 255, 255, .9);
+  background: var(--manuel); color: var(--surface);
   outline: 2px solid var(--manuel); outline-offset: 1px;
 }
 
@@ -1136,7 +1141,7 @@ a.case-libre:hover {
 .terminal-pastille:nth-child(3) { background: #4a8b5a; }
 .terminal-titre {
   margin-left: 8px; font-family: var(--mono); font-size: 11px; letter-spacing: .06em;
-  text-transform: uppercase; color: #6b7280;
+  text-transform: uppercase; color: #8590a3;
 }
 .terminal-corps {
   display: flex; flex-direction: column-reverse;
@@ -1145,7 +1150,7 @@ a.case-libre:hover {
   font-family: var(--mono); font-size: 12px; line-height: 1.75;
 }
 .terminal-corps p { margin: 0; display: flex; gap: 9px; align-items: baseline; }
-.terminal-heure { color: #565e6e; flex: none; font-variant-numeric: tabular-nums; }
+.terminal-heure { color: #8590a3; flex: none; font-variant-numeric: tabular-nums; }
 .terminal-invite { color: #4a8b5a; flex: none; }
 .terminal-texte { color: #c3c9d4; overflow-wrap: anywhere; }
 
@@ -1209,7 +1214,7 @@ a.case-libre:hover {
 
 .bouton[disabled] { opacity: .35; cursor: default; pointer-events: none; }
 .bouton-danger { color: var(--crit); border-color: var(--crit); }
-.bouton-danger:hover { background: var(--crit); color: #fff; border-color: var(--crit); }
+.bouton-danger:hover { background: var(--crit); color: var(--surface); border-color: var(--crit); }
 
 /* Le texte d'explication d'un onglet court sur toute la largeur des cartes qu'il
    présente : borné à 74 caractères, il s'arrêtait aux deux tiers de la page et laissait
@@ -1361,3 +1366,40 @@ a.case-libre:hover {
 .tbl-journal td:nth-child(1), .tbl-journal td:nth-child(2) { white-space: nowrap; }
 .tbl-jetons td { white-space: nowrap; }
 .filtres input[type="text"] { flex-basis: 300px; max-width: 360px; }
+
+/* ------------------------------------------------------------------ retour, pied de page */
+/* Une application ajoutée à l'écran d'accueil n'a pas de bouton « précédent ». */
+.retour { display: inline-block; font-size: 14px; text-transform: none; padding: 4px 0; }
+.pied-alerte { color: var(--crit); }
+a.pied-version { color: inherit; }
+.pied-nouvelle { border-color: var(--auto); color: var(--auto); }
+.nouveautes h3 { font-size: 14px; margin: 14px 0 4px; }
+.nouveautes ul { margin: 0; padding-left: 20px; max-width: 78ch; }
+.nouveautes li { margin: 4px 0; }
+.dialogue-nouveautes { max-width: 720px; }
+
+/* ------------------------------------------------------------------ infobulles */
+/* Remplacent `title`, que ni le clavier ni un délai raisonnable ne montrent. */
+.bulle {
+  position: fixed; inset: auto; margin: 0; padding: 7px 11px; max-width: 320px; pointer-events: none;
+  border: 1px solid var(--trait-fort); border-radius: 9px; background: var(--surface); color: var(--encre);
+  font-size: 13px; line-height: 1.45; box-shadow: 0 4px 24px -6px rgba(0, 0, 0, .28);
+}
+
+/* ------------------------------------------------------------------ au doigt */
+/* En dernier : ces tailles l'emportent sur les précédentes. 16 px évitent qu'iOS agrandisse
+   la page à la saisie ; 44 px sont la cible minimale au doigt. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]), select, textarea, .combo-declencheur { font-size: 16px !important; min-height: 44px; }
+  .bouton, .menu-bascule, .theme button, .onglets a, .dialogue-fermer, .gestes > summary, .config summary { min-height: 44px; }
+  .menu-bascule, .theme button, .dialogue-fermer { min-width: 44px; }
+  .onglets a, .dialogue-fermer { display: inline-flex; align-items: center; justify-content: center; }
+  .page-admin { --h-ligne: 44px; }
+  .bascule, .choix label { min-height: 44px; }
+  .champ input[type="checkbox"], .ligne-champ input[type="checkbox"], .bascule input[type="checkbox"] { width: 22px; height: 22px; }
+  .tbl th .tri-entete { min-height: 44px; }
+  .retour, .pied a { min-height: 44px; display: inline-flex; align-items: center; }
+  .aide > summary, .icone-action { position: relative; width: 28px; height: 28px; font-size: 14px; }
+  .aide > summary::after, .icone-action::after { content: ""; position: absolute; inset: -9px; }
+  .icone-action + .aide { margin-left: 16px; }
+}

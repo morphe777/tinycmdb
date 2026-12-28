@@ -10,19 +10,27 @@ de routine), la console et l'API (journalisées, avec leur auteur).
 """
 
 import hashlib
+import ipaddress
 import json
 import logging
+import re
 import secrets
 import sqlite3
 import threading
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from . import db, modele
 
 logger = logging.getLogger("cmdb.depot")
 
 PREFIXE_JETON = "tcmdb_"
+
+# Paramètres tenus par le collecteur : son dernier signe de vie, et l'instant où il est revenu
+# après un arrêt. Une absence ne se compte pas pendant qu'il ne regardait pas.
+CLE_CYCLE, CLE_REPRISE = "collecte_dernier_cycle", "collecte_reprise"
+CLE_CONTENEURS = "collecte_conteneurs"  # dernière passe conteneurs
 
 
 class ErreurDonnee(Exception):
@@ -31,6 +39,10 @@ class ErreurDonnee(Exception):
 
 class BaseInaccessible(Exception):
     """Le fichier de la base ne s'ouvre pas : répertoire absent, droits, disque plein."""
+
+
+# Jours et heures affichés, et bornes de date. Le stockage reste en UTC.
+PARIS = ZoneInfo("Europe/Paris")
 
 
 def maintenant():
@@ -50,15 +62,32 @@ def _texte(valeur):
     return texte or None
 
 
+def ip_entier(adresse):
+    """Une IPv4 en nombre, pour la trier. Une IPv6 ne tient pas dans un entier de la base."""
+    ip = ipaddress.ip_address(adresse)
+    return int(ip) if ip.version == 4 else None
+
+
 def _entier(valeur, nom):
     if valeur is None or (isinstance(valeur, str) and not valeur.strip()):
         return None
     if isinstance(valeur, bool):
         return int(valeur)
     try:
-        return int(float(str(valeur).replace(",", ".")))
-    except ValueError:
+        n = int(float(str(valeur).replace(",", ".")))
+    except (ValueError, OverflowError):
         raise ErreurDonnee(f"{nom} : nombre attendu, « {valeur} » reçu") from None
+    if abs(n) >= 2 ** 63:
+        raise ErreurDonnee(f"{nom} : nombre trop grand")
+    return n
+
+
+def _decimal(valeur, nom):
+    """Au dixième ; un nombre rond reste un entier."""
+    if _entier(valeur, nom) is None:
+        return None
+    n = round(float(str(valeur).replace(",", ".")), 1)
+    return int(n) if n == int(n) else n
 
 
 def _ids(valeur, nom):
@@ -79,6 +108,23 @@ def _ids(valeur, nom):
         except (TypeError, ValueError):
             raise ErreurDonnee(f"{nom} : identifiant invalide (« {v} »)") from None
     return sorted(set(ids))
+
+
+_ENV_LXC = re.compile(r"^(lxc\.environment(?:\.\w+)?|env): (.*(?:\n  .*)*)", re.MULTILINE)
+_MASQUE = "•••"
+
+
+def masquer_env(config):
+    """Le texte de configuration d'un LXC, variables d'environnement sans leur valeur : on y
+    met des mots de passe. `env` (Proxmox 9.1) les sépare par un caractère nul. À la lecture
+    aussi : une version précédente a pu enregistrer les valeurs."""
+    def masquer(m):
+        if re.fullmatch(rf"[^=\s]+(={_MASQUE})?( [^=\s]+(={_MASQUE})?)*", m[2]):
+            return m[0]  # déjà fait
+        noms = [f"{nom}={_MASQUE}" if egal else nom
+                for nom, egal, _ in (v.partition("=") for v in m[2].split("\0") if v)]
+        return f"{m[1]}: {' '.join(noms)}"
+    return _ENV_LXC.sub(masquer, config) if config else config
 
 
 def affichage(valeur):
@@ -116,6 +162,18 @@ def _libelle(kind, ligne):
     return ligne.get(modele.table(kind).cle)
 
 
+def _exposer(ligne):
+    """Un champ personnalisé tel qu'on le lit. S'il porte le nom d'un champ que le modèle a
+    gagné depuis, il est montré sous « <nom> (perso) » : sinon l'un masquerait l'autre. Rien
+    n'est changé en base ; le renommer dans l'administration règle la question."""
+    p = dict(ligne)
+    p["enregistre"] = p["nom"]
+    p["homonyme"] = p["nom"].lower() in {c.nom.lower() for c in modele.table(p["tab"]).champs}
+    if p["homonyme"]:
+        p["nom"] += " (perso)"
+    return p
+
+
 class _Lecture:
     """Une passe de lecture : les options et les noms des lignes visées sont lus une fois."""
 
@@ -127,7 +185,7 @@ class _Lecture:
         self._noms = {}
         self.perso = defaultdict(list)
         for r in conn.execute("SELECT * FROM champ_perso ORDER BY ordre, id"):
-            self.perso[r["tab"]].append(dict(r))
+            self.perso[r["tab"]].append(_exposer(r))
 
     def option(self, ident):
         o = self.options.get(ident)
@@ -200,7 +258,9 @@ class _Lecture:
             for c in t.champs:
                 if c.type in ("texte", "long", "url", "date", "horodatage"):
                     ligne[c.nom] = r[c.colonne]
-                elif c.type == "entier":
+                    if c.nom == "Config":
+                        ligne[c.nom] = masquer_env(ligne[c.nom])
+                elif c.type in ("entier", "decimal"):
                     ligne[c.nom] = r[c.colonne]
                 elif c.type == "bool":
                     ligne[c.nom] = bool(r[c.colonne])
@@ -217,7 +277,7 @@ class _Lecture:
                     ligne[c.nom] = [self.lien(c.cible, i) for i in relations[c.nom].get(r["id"], [])]
             for p in self.perso.get(kind, []):
                 ligne[p["nom"]] = self._perso(p, persos[r["id"]].get(p["id"]),
-                                              choix.get((p["nom"], r["id"]), []))
+                                              choix.get((p["enregistre"], r["id"]), []))
             sortie.append(ligne)
         return sortie
 
@@ -300,6 +360,10 @@ class Depot:
             lignes = {kind: lecture.lignes(kind) for kind in modele.TABLES}
             options = self._options_par_champ(conn)
             perso = {k: list(v) for k, v in lecture.perso.items()}
+            for kind, champs in perso.items():
+                for p in champs:
+                    if p["homonyme"] and p["type"] in ("select", "multi"):
+                        options[(kind, p["nom"])] = options.get((kind, p["enregistre"]), [])
         finally:
             conn.execute("COMMIT")
         return lignes, options, perso
@@ -354,8 +418,8 @@ class Depot:
             raise ErreurDonnee(f"{nom} : aucune ligne {t.singulier} n°{ident}")
 
     def _perso_par_nom(self, conn, kind):
-        return {r["nom"]: dict(r) for r in
-                conn.execute("SELECT * FROM champ_perso WHERE tab = ?", (kind,))}
+        return {p["nom"]: p for p in map(_exposer, conn.execute(
+            "SELECT * FROM champ_perso WHERE tab = ?", (kind,)))}
 
     def ecrire(self, kind, ident, champs, acteur=None, creer_options=False, id_impose=None,
                verifier=True, avant=None, muets=()):
@@ -364,7 +428,7 @@ class Depot:
 
         `acteur` nomme l'auteur au journal ; sans lui, rien n'y est écrit pour une mise à
         jour. Seuls les champs dont la valeur a réellement changé y entrent, et jamais ceux
-        de `muets` : le collecteur réécrit `Last_seen` sur deux cents lignes à chaque cycle,
+        de `muets` : le collecteur réécrit `Last_seen` sur toutes les lignes à chaque cycle,
         ce qui noierait les seuls changements qui comptent.
 
         `avant` est la ligne telle que l'appelant la connaît déjà — le collecteur la tient
@@ -390,6 +454,8 @@ class Depot:
                     colonnes[c.colonne] = _texte(valeur)
                 elif c.type == "entier":
                     colonnes[c.colonne] = _entier(valeur, nom)
+                elif c.type == "decimal":
+                    colonnes[c.colonne] = _decimal(valeur, nom)
                 elif c.type == "bool":
                     colonnes[c.colonne] = 1 if _vrai(valeur) else 0
                 elif c.type == "select":
@@ -479,12 +545,12 @@ class Depot:
         if p["type"] == "multi":
             valeurs = valeur if isinstance(valeur, (list, tuple, set)) else (
                 [] if valeur in (None, "") else [valeur])
-            ids = sorted({self._option_id(conn, kind, p["nom"], v, creer_options)
+            ids = sorted({self._option_id(conn, kind, p["enregistre"], v, creer_options)
                           for v in valeurs} - {None})
             conn.execute("DELETE FROM choix WHERE tab = ? AND champ = ? AND ligne_id = ?",
-                         (kind, p["nom"], ident))
+                         (kind, p["enregistre"], ident))
             conn.executemany("INSERT INTO choix (tab, champ, ligne_id, option_id) VALUES "
-                             "(?, ?, ?, ?)", [(kind, p["nom"], ident, i) for i in ids])
+                             "(?, ?, ?, ?)", [(kind, p["enregistre"], ident, i) for i in ids])
             return
         if p["type"] == "bool":
             brut = "1" if _vrai(valeur) else "0"
@@ -492,7 +558,7 @@ class Depot:
             n = _entier(valeur, p["nom"])
             brut = None if n is None else str(n)
         elif p["type"] == "select":
-            i = self._option_id(conn, kind, p["nom"], valeur, creer_options)
+            i = self._option_id(conn, kind, p["enregistre"], valeur, creer_options)
             brut = None if i is None else str(i)
         else:
             brut = _texte(valeur)
@@ -522,6 +588,11 @@ class Depot:
             avant = self.ligne(kind, ident)
             if avant is None:
                 raise ErreurDonnee(f"aucune ligne {t.singulier} n°{ident}")
+            if kind == "node":
+                # La base emporte les interfaces avec la machine : l'usage saisi part au journal.
+                for r in conn.execute("SELECT id FROM interface WHERE node_id = ? AND usage IS "
+                                      "NOT NULL", (ident,)).fetchall():
+                    self.supprimer("interface", r["id"], acteur=acteur)
             conn.execute(f"DELETE FROM {t.sql} WHERE id = ?", (ident,))
             if acteur:
                 # La ligne entière part au journal : sans porte de secours, c'est ce qui
@@ -546,8 +617,9 @@ class Depot:
             self._journaliser(conn, acteur, action, **kw)
 
     def journal(self, limite=200, kind=None, ident=None, acteur=None, avant_id=None,
-                depuis=None, champ=None):
-        clauses, params = [], []
+                depuis=None, champ=None, inventaire=False):
+        """`inventaire` : sans ce qui ne concerne aucune table (réglages, jetons, sauvegardes)."""
+        clauses, params = ["tab IS NOT NULL"] if inventaire else [], []
         if depuis:
             clauses.append("quand >= ?")
             params.append(depuis)
@@ -567,8 +639,12 @@ class Depot:
             clauses.append("id < ?")
             params.append(avant_id)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        return [dict(r) for r in self.conn.execute(
+        entrees = [dict(r) for r in self.conn.execute(
             f"SELECT * FROM journal {where} ORDER BY id DESC LIMIT ?", [*params, limite])]
+        for e in entrees:
+            if e["champ"] == "Config":
+                e["avant"], e["apres"] = masquer_env(e["avant"]), masquer_env(e["apres"])
+        return entrees
 
     def purger_journal(self, jours):
         limite = (datetime.now(timezone.utc) - timedelta(days=jours)).isoformat()
@@ -821,10 +897,17 @@ class Depot:
         expire = None
         if expire_jours:
             jours = _entier(expire_jours, "Expiration")
-            if jours and jours > 0:
+            if not 0 <= (jours or 0) <= 36500:
+                raise ErreurDonnee("Expiration : de 0 (jamais) à 36500 jours.")
+            if jours:
                 expire = (datetime.now(timezone.utc) + timedelta(days=jours)).isoformat()
         secret = PREFIXE_JETON + secrets.token_urlsafe(32)
         with self.transaction() as conn:
+            if any(j["nom"].lower() == nom.lower() for j in conn.execute(
+                    "SELECT nom FROM jeton WHERE revoque IS NULL AND (expire IS NULL OR expire > ?)",
+                    (maintenant(),))):
+                raise ErreurDonnee(f"Un jeton actif s'appelle déjà « {nom} » : le journal ne saurait "
+                                   "plus dire lequel a écrit.")
             cur = conn.execute("INSERT INTO jeton (nom, empreinte, prefixe, droits, cree, expire) "
                                "VALUES (?, ?, ?, ?, ?, ?)",
                                (nom, self._empreinte(secret), secret[:len(PREFIXE_JETON) + 6],
@@ -889,12 +972,12 @@ class Depot:
 
     def definir_parametre(self, cle, valeur, acteur, secret=False):
         """`secret` : le journal dit que la valeur a changé, jamais laquelle — il se lit par
-        l'API et le MCP."""
+        l'API et le MCP. Sans `acteur`, rien n'y entre."""
         with self.transaction() as conn:
             avant = self.parametre(cle)
             conn.execute("INSERT INTO parametre (cle, valeur) VALUES (?, ?) ON CONFLICT (cle) "
                          "DO UPDATE SET valeur = excluded.valeur", (cle, str(valeur)))
-            if avant != str(valeur):
+            if acteur and avant != str(valeur):
                 montrer = (lambda v: "(masqué)" if v else v) if secret else (lambda v: v)
                 self._journaliser(conn, acteur, "paramètre modifié", None, None, cle, cle,
                                   montrer(avant), montrer(str(valeur)))

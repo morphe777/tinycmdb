@@ -17,14 +17,16 @@ import logging
 import re
 import threading
 import time
+import unicodedata
 from datetime import datetime, timezone
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
+import signaux
 from cmdb import domaine, pihole, sauvegarde
-from cmdb.depot import Depot
+from cmdb.depot import CLE_CONTENEURS, CLE_REPRISE, PARIS, Depot
 
 from . import schema
-from .favicons import FaviconResolver
+from .favicons import FaviconResolver, origin_of
 
 logger = logging.getLogger("cmdb.web.store")
 
@@ -121,8 +123,9 @@ def _num(row, field):
     if value in (None, ""):
         return None
     try:
-        return int(float(value))
-    except (TypeError, ValueError):
+        n = float(value)
+        return int(n) if n == int(n) else n
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -138,8 +141,8 @@ def _dt(row, field):
             parsed = datetime.strptime(value, "%Y-%m-%d")
         except ValueError:
             return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+    if parsed.tzinfo is None:  # un jour seul (Last_scan) : celui de Paris
+        parsed = parsed.replace(tzinfo=PARIS)
     return parsed
 
 
@@ -253,6 +256,10 @@ class Stack:
 
 
 # --------------------------------------------------------------------------- instantané
+
+# Ce qu'une recherche affiche ou rend au plus ; le nombre total est toujours donné.
+MAX_RESULTATS = 60
+
 
 class Snapshot:
     def __init__(self, cfg, rows_by_kind, fetched_at, options=None, perso=None,
@@ -595,8 +602,7 @@ class Snapshot:
         # grâce que pour épargner à Trivy une analyse de cinq à quinze minutes si elle
         # revient. C'est un cache, et un cache ne s'affiche pas.
         #
-        # Le prix de l'avoir affichée : trente pour cent de lignes en trop dans la page
-        # Sécurité, et quatre CVE critiques sur dix qui ne concernaient plus personne.
+        # L'afficher remplirait la page Sécurité de CVE qui ne concernent plus personne.
         #
         # Elles restent dans `by_kind`, donc leur fiche reste atteignable par son adresse.
         # Simplement, plus rien n'y mène et plus rien ne les compte.
@@ -644,10 +650,20 @@ class Snapshot:
             autos = [o for o in population if not o.is_manual and o.dt("Last_seen")]
             if not autos:
                 continue
-            reference = max(o.dt("Last_seen") for o in autos)
+            reference = self._dernier_passage(population, autos)
             for obj in autos:
                 retard = (reference - obj.dt("Last_seen")).total_seconds() / 3600.0
                 obj.perdu = retard > 1.5
+
+    def _dernier_passage(self, population, autos):
+        """Le dernier passage du collecteur sur cette table. Conteneurs et images sont relus à
+        chaque cycle : la date de cette passe suffit, même quand plus aucun hôte Docker ne
+        répond. Pas celle de la fin du cycle, que Trivy peut repousser de plusieurs heures."""
+        vus = [o.dt("Last_seen") for o in autos]
+        cycle = self.parametres.get(CLE_CONTENEURS)
+        if cycle and (population is self.containers or population is self.images):
+            vus.append(datetime.fromisoformat(cycle))
+        return max(vus)
 
     # -- vues dérivées -------------------------------------------------------
     @property
@@ -779,9 +795,9 @@ class Snapshot:
             vcpu_hv = hv.num("vCPU") or 0
             ram_hv = hv.num("RAM_Gb") or 0
             vcpu = sum(g.num("vCPU") or 0 for g in demarres)
-            ram = sum(g.num("RAM_Gb") or 0 for g in demarres)
+            ram = round(sum(g.num("RAM_Gb") or 0 for g in demarres), 1)
             vcpu_total = sum(g.num("vCPU") or 0 for g in hv.children)
-            ram_total = sum(g.num("RAM_Gb") or 0 for g in hv.children)
+            ram_total = round(sum(g.num("RAM_Gb") or 0 for g in hv.children), 1)
             out.append({
                 "host": hv,
                 "vcpu": vcpu, "vcpu_capacite": vcpu_hv, "vcpu_total": vcpu_total,
@@ -816,23 +832,26 @@ class Snapshot:
         Une ligne est en sursis quand elle est en retard *sur les autres lignes de sa
         table*, pas quand elle est simplement ancienne. La nuance est tout : si le
         collecteur est arrêté depuis douze heures, tout est ancien et rien n'est menacé —
-        il reverra tout à son redémarrage. Comparer à l'horloge ferait clignoter les 217
-        lignes à chaque interruption, et cette alerte ne voudrait plus rien dire.
+        il reverra tout à son redémarrage. Comparer à l'horloge ferait clignoter toutes
+        les lignes à chaque interruption, et cette alerte ne voudrait plus rien dire.
         """
         now = datetime.now(timezone.utc)
+        # Le délai ne court pas pendant un arrêt du collecteur (stockage.py:demarrer).
+        reprise = self.parametres.get(CLE_REPRISE)
+        reprise = datetime.fromisoformat(reprise) if reprise else None
         out = []
         for population in (self.nodes, self.containers, self.images, self.ips, self.composants,
                            self.dns, self.interfaces):
             autos = [o for o in population if not o.is_manual and o.dt("Last_seen")]
             if not autos:
                 continue
-            reference = max(o.dt("Last_seen") for o in autos)
+            reference = self._dernier_passage(population, autos)
             for obj in autos:
                 seen = obj.dt("Last_seen")
                 retard = (reference - seen).total_seconds() / 3600.0
                 if retard < 1.5:
                     continue  # vue au même passage que les autres, à la marge près
-                age = (now - seen).total_seconds() / 3600.0
+                age = (now - max(seen, reprise or seen)).total_seconds() / 3600.0
                 out.append({
                     "obj": obj,
                     "age_hours": age,
@@ -844,8 +863,7 @@ class Snapshot:
         return out
 
     def sources_state(self):
-        """Dernière écriture observée par source. Le collecteur ne publie pas son état :
-        on le déduit du champ Last_seen le plus récent de chaque population, ce qui est
+        """Dernière écriture observée par source, lue dans le champ Last_seen le plus récent de chaque population, ce qui est
         exactement ce qu'on veut savoir (« ces données datent de quand ? »)."""
         now = datetime.now(timezone.utc)
 
@@ -863,7 +881,7 @@ class Snapshot:
              "count": sum(1 for i in self.ips if not i.is_manual),
              "cadence": self.cfg.INTERVAL_NODES, "cle": "proxmox-ipam",
              "ou_regarder": "même source que les nœuds : si eux passent et pas l'IPAM, "
-                            "regarder TABLE_VLAN et TABLE_IPAM"},
+                            "regarder les VLAN déclarés dans l'IPAM"},
         ]
         by_host = {}
         for container in self.containers:
@@ -1025,19 +1043,37 @@ class Snapshot:
                          f"de {_duree(self.cfg.INTERVAL_TRIVY / 3600)}")
                         if verdict_trivy != "ok" else None,
         })
+
+        # Ce que le collecteur dit avoir raté, plus sûr que toute déduction : un échec d'il y
+        # a dix minutes n'a encore vieilli aucune date.
+        noms = {"proxmox": "Proxmox", "pihole": "Pi-hole"}
+        for cle, echec in (signaux.lire().get("echecs") or {}).items():
+            composant = next((c for c in composants if c["cle"] == cle), None)
+            if composant is None:
+                composant = {"cle": cle, "label": noms.get(cle, cle), "verdict": "ok"}
+                composants.append(composant)
+            composant.update(
+                verdict="ko" if composant["verdict"] == "ko" else "warn", valeur="en échec",
+                depuis=_depuis((now.timestamp() - echec["depuis"]) / 3600.0), probleme=echec["texte"])
         return composants
 
     def search(self, query):
-        query = (query or "").strip().lower()
+        """Tous les objets qui contiennent `query`, sans égard aux accents ni à la façon
+        d'écrire une adresse MAC. À l'appelant de borner ce qu'il rend (`MAX_RESULTATS`)."""
+        query = _sans_accent((query or "").strip())
         if len(query) < 2:
             return []
+        hexa = re.sub(r"[-:.]", "", query)
+        mac = None
+        if re.fullmatch(r"[0-9a-f]{12}", hexa) or re.fullmatch(r"([0-9a-f]{2}[-:])+[0-9a-f]{2}", query):
+            mac = ":".join(re.findall("..", hexa))
         results = []
         for obj, extras in self._search_index():
-            haystack = " ".join(x for x in extras if x).lower()
-            if query in haystack:
+            haystack = _sans_accent(" ".join(x for x in extras if x))
+            if query in haystack or (mac and mac in haystack):
                 results.append(obj)
-        results.sort(key=lambda o: (0 if o.name.lower().startswith(query) else 1, o.name.lower()))
-        return results[:60]
+        results.sort(key=lambda o: (not _sans_accent(o.name).startswith(query), o.name.lower()))
+        return results
 
     def _search_index(self):
         for node in self.nodes:
@@ -1054,7 +1090,7 @@ class Snapshot:
         for container in self.containers:
             yield container, [container.name, container.get("Service"), container.get("Stack"),
                               container.get("Ports"), container.get("Compose_path"),
-                              container.get("Addresses"),
+                              container.get("Addresses"), container.get("Mounts"),
                               container.image.name if container.image else ""]
         for image in self.images:
             yield image, [image.name, image.get("Repository"), image.get("Registry"),
@@ -1144,7 +1180,7 @@ def _build_queues(snap):
            "gabarits assumés, ou candidats au ménage",
            "warn", stopped, "guests"),
         _q("ip-check", "Adresses IP marquées « à vérifier »",
-           "statut posé à la main, jamais par le collecteur",
+           "vues ni par Proxmox ni au ping, ou marquées à la main",
            "warn", ip_to_check, "adresses"),
         _q("dns-ip-inconnue", "DNS vers une adresse absente de l'IPAM",
            "la machine a disparu, ou son adresse reste à saisir dans l'IPAM",
@@ -1311,18 +1347,21 @@ def _favicon_candidats(url):
 
     Une application sans icône, ou injoignable, retombe sur son initiale.
     """
-    if not url:
+    origine = origin_of(url)
+    if not origine:
         return []
-    parts = urlsplit(url.strip())
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        return []
-    origine = f"{parts.scheme}://{parts.netloc}"
     return [origine + chemin for chemin in _CHEMINS_ICONE]
+
+
+def _sans_accent(texte):
+    return "".join(c for c in unicodedata.normalize("NFKD", texte.lower())
+                   if not unicodedata.combining(c))
 
 
 def _depuis(heures):
     if heures is None:
         return "jamais"
+    heures = max(heures, 0)
     if heures < 1.5:
         return f"{int(heures * 60)} min"
     if heures < 48:

@@ -73,7 +73,7 @@
         <ul class="barres">
           {% for e in snap.top_cve %}
           <li>
-            <a class="barres-nom" href="{{ e.image.url }}" title="{{ e.image.name }}">{{ e.image.get('Repository') or e.image.name }}</a>
+            <a class="barres-nom" href="{{ e.image.url }}" data-bulle="{{ e.image.name }}">{{ e.image.get('Repository') or e.image.name }}</a>
             <span class="barres-piste"><i style="width:{{ e.pct }}%"></i></span>
             <span class="barres-val">{{ e.critical }}</span>
           </li>
@@ -115,8 +115,8 @@
               <span class="capacite-cle">RAM</span>
               <span class="barres-piste"><i class="{{ 'barres-trop' if h.ram_pct > 100 else 'barres-plein' }}"
                     style="width:{{ [h.ram_pct, 100]|min }}%"></i></span>
-              <span class="capacite-val {{ 'capacite-alerte' if h.ram_pct > 100 }}">{{ h.ram }} / {{ h.ram_capacite }} Go
-                <span class="vide">({{ h.ram_total }} au total)</span></span>
+              <span class="capacite-val {{ 'capacite-alerte' if h.ram_pct > 100 }}">{{ h.ram|nombre }} / {{ h.ram_capacite|nombre }} Go
+                <span class="vide">({{ h.ram_total|nombre }} au total)</span></span>
             </span>
           </li>
           {% endfor %}

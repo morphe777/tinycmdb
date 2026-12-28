@@ -65,7 +65,7 @@
       <td class="col-libelle">
         <input type="text" name="valeur" value="{{ o.valeur }}" maxlength="80" required
                form="{{ f }}" aria-label="Libellé" class="controle" data-apercu-texte
-               {{ 'readonly title="Option lue par le code : libellé fixe"' if o.protegee }}>
+               {{ 'readonly data-bulle="Option lue par le code : libellé fixe"' if o.protegee }}>
       </td>
       <td class="col-couleur">{{ choix_couleur(o.couleur, f) }}</td>
       <td class="col-apercu" data-apercu-badge>{{ m.badge_option(o.valeur, o.teinte) }}</td>
@@ -76,7 +76,7 @@
             <button type="submit" class="bouton bouton-ligne">Enregistrer</button>
           </form>
           {% if o.protegee %}
-          <span class="bouton bouton-ligne bouton-inerte" title="Option lue par le code de la CMDB : elle ne se supprime pas">protégée</span>
+          <span class="bouton bouton-ligne bouton-inerte" data-bulle="Option lue par le code de la CMDB : elle ne se supprime pas">protégée</span>
           {% else %}
           <details class="geste-repli">
             <summary class="bouton bouton-ligne">Supprimer…</summary>
@@ -105,13 +105,14 @@
   <p class="rien">Aucune option : la liste est vide.</p>
   {% endif %}
 
+  {% set repris = saisie if saisie.champ == g.champ else {} %}
   <form method="post" action="/admin/listes/ajouter" class="ligne-form ajout" data-apercu>
     <input type="hidden" name="table" value="{{ g.tab }}">
     <input type="hidden" name="champ" value="{{ g.champ }}">
-    <input type="text" name="valeur" placeholder="Nouvelle option" maxlength="80" required
+    <input type="text" name="valeur" value="{{ repris.valeur or '' }}" placeholder="Nouvelle option" maxlength="80" required
            aria-label="Libellé de la nouvelle option" data-apercu-texte>
-    {{ choix_couleur('gray') }}
-    <span data-apercu-badge>{{ m.badge_option('Nouvelle option', store_teinte('gray')) }}</span>
+    {{ choix_couleur(repris.couleur or 'gray') }}
+    <span data-apercu-badge>{{ m.badge_option(repris.valeur or 'Nouvelle option', store_teinte(repris.couleur or 'gray')) }}</span>
     <button type="submit" class="bouton bouton-primaire">Ajouter</button>
   </form>
 </section>

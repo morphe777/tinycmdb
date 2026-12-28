@@ -17,15 +17,26 @@ Démarrage : `uvicorn web.main:app --host 0.0.0.0 --port 8080` (voir compose.yam
 
 import contextlib
 import logging
+import re
+import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, quote, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exception_handlers import (http_exception_handler,
+                                        request_validation_exception_handler)
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from cmdb.depot import BaseInaccessible
+from cmdb import modele
+from cmdb.depot import PARIS, BaseInaccessible
+from markupsafe import Markup, escape
 from starlette.datastructures import FormData
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import signaux
 import version
@@ -34,7 +45,10 @@ from . import admin, api, config, ecriture, mcp_serveur, schema, store
 
 BASE_DIR = Path(__file__).resolve().parent
 
-cfg = config.load()
+try:
+    cfg = config.load()
+except config.ConfigError as exc:
+    sys.exit(f"Configuration refusée : {exc}")
 logging.basicConfig(level=getattr(logging, cfg.LOG_LEVEL, logging.INFO),
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("cmdb.web")
@@ -61,6 +75,29 @@ async def _cycle_de_vie(_app):
 
 app = FastAPI(title="TinyCMDB", docs_url=None, redoc_url=None, openapi_url=None,
               lifespan=_cycle_de_vie)
+
+
+class EntetesSurs:
+    """Sur toute réponse : le navigateur s'en tient au type annoncé, et n'affiche la console
+    dans aucune autre page. Écrit en ASGI nu, pour laisser passer au fil de l'eau les réponses du serveur MCP."""
+
+    ENTETES = ((b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"),
+               (b"content-security-policy", b"frame-ancestors 'none'"))
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def envoyer(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message.get("headers", ()), *self.ENTETES]
+            await send(message)
+        await self.app(scope, receive, envoyer)
+
+
+if cfg.ALLOWED_HOSTS:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=cfg.ALLOWED_HOSTS, www_redirect=False)
+app.add_middleware(EntetesSurs)
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
@@ -85,8 +122,11 @@ def icone_apple():
 KIND_PAR_PREFIXE = {v: k for k, v in store.URL_PREFIX.items()}
 
 
-def _fmt_datetime(value):
-    return value.astimezone().strftime("%d/%m/%Y %H:%M") if value else "—"
+def _fmt_datetime(value, motif="%d/%m/%Y %H:%M"):
+    """Heure de Paris. Accepte aussi le texte ISO de la base."""
+    if isinstance(value, str):
+        value = datetime.fromisoformat(value)
+    return value.astimezone(PARIS).strftime(motif) if value else "—"
 
 
 def _fmt_age(value):
@@ -94,7 +134,6 @@ def _fmt_age(value):
     si l'information est fraîche ou périmée."""
     if not value:
         return "jamais"
-    from datetime import datetime, timezone
     if isinstance(value, (int, float)):
         # Le collecteur publie son état en secondes epoch (JSON n'a pas de type date) ;
         # tout le reste de la console manipule des datetime.
@@ -128,17 +167,46 @@ def _fmt_int(value):
 def _fmt_heure(value):
     """Heure seule, pour le journal du collecteur : la date y serait la même sur toutes
     les lignes, et ce qu'on y lit est un enchaînement, pas un calendrier."""
-    from datetime import datetime
     if isinstance(value, (int, float)):
-        return datetime.fromtimestamp(value).strftime("%H:%M:%S")
-    return value.astimezone().strftime("%H:%M:%S") if value else ""
+        return datetime.fromtimestamp(value, PARIS).strftime("%H:%M:%S")
+    return value.astimezone(PARIS).strftime("%H:%M:%S") if value else ""
 
 
+def _fmt_nombre(value):
+    """0.5 -> 0,5. Vide pour une valeur inconnue."""
+    return "" if value is None else str(value).replace(".", ",")
+
+
+# Le nom de chaque type au singulier : une seule liste, celle du modèle.
+templates.env.globals["LIBELLE_TYPE"] = {k: t.singulier for k, t in modele.TABLES.items()} | {
+    "stack": "stack"}
+templates.env.globals["TABLES"] = {k: t.libelle for k, t in modele.TABLES.items()}
+def _fmt_code(texte):
+    """Échappe un texte du CHANGELOG, puis rend ses `extraits` en <code>."""
+    return Markup(re.sub(r"`([^`]+)`", r"<code>\1</code>", str(escape(texte))))
+
+
+templates.env.filters["code"] = _fmt_code
+templates.env.filters["nombre"] = _fmt_nombre
 templates.env.filters["heure"] = _fmt_heure
 templates.env.filters["datefr"] = _fmt_datetime
 templates.env.filters["ago"] = _fmt_age
 templates.env.filters["hours"] = _fmt_hours
 templates.env.filters["milliers"] = _fmt_int
+
+
+def liste_de(obj):
+    """La page qui liste les semblables de `obj` : celle où l'on revient depuis sa fiche."""
+    if obj.kind == "ipam" and obj.vlan:
+        return obj.vlan.url
+    if obj.kind == "interface" and obj.node:
+        return obj.node.url
+    return {"node": "/infra", "container": "/stacks", "image": "/securite", "ipam": "/ipam",
+            "vlan": "/ipam", "application": "/applications", "cpu": "/materiel",
+            "composant": "/materiel", "dns": "/dns", "interface": "/infra"}[obj.kind]
+
+
+templates.env.globals["LISTE_DE"] = liste_de
 
 
 # --------------------------------------------------------------------------- rendu
@@ -165,6 +233,8 @@ def render(request, name, snap, status_code=200, **context):
         "cache_age": data.age_seconds,
         "version": version.libelle(),
         "version_longue": version.libelle(court=False),
+        "collecteur": (publie := signaux.lire()),
+        "collecteur_muet": signaux.muet(publie, time.time()),
         "ORIGIN_LABELS": schema.ORIGIN_LABELS,
         "ORIGIN_SHORT": schema.ORIGIN_SHORT,
     })
@@ -199,7 +269,7 @@ FICHE_FIELDS = {
     "container": [
         ("Status", "select"), ("Type", "select"), ("Stack", "text"),
         ("Service", "text"), ("Restart_policy", "select"), ("Ports", "mono"),
-        ("Addresses", "mono"),
+        ("Addresses", "mono"), ("Label_version", "text"), ("Mounts", "mono"),
         ("Compose_path", "mono"), ("UID", "mono"),
         ("Last_seen", "datetime"), ("Notes", "long"),
     ],
@@ -291,8 +361,29 @@ def origine_uniforme(rows):
     return origines.pop() if len(origines) == 1 else None
 
 
-def _detail(request, kind, obj_id, edition=False, erreur=None, enregistres=0,
-            saisie=None, code=200, cree=0, rattaches=-1):
+def _champs_edition(snap, obj, tous):
+    """Les champs du formulaire d'une fiche. Le rattachement aux stacks, aux machines et aux
+    noms DNS n'est pas un champ de la ligne Application : il est porté par les conteneurs, les
+    nœuds et les enregistrements. Il rejoint pourtant les autres dans le même formulaire — sans
+    quoi la fiche aurait deux modes d'édition et deux boutons d'enregistrement."""
+    champs = ecriture.formulaire(snap, obj, tous=tous)
+    if obj.kind == "application":
+        if ecriture.rattachement_ouvert():
+            champs.append(ecriture.champ_stacks(snap, obj))
+        champs += [ecriture.champ_machines(snap, obj), ecriture.champ_dns(snap, obj)]
+    return champs
+
+
+def _reprendre(champs, saisie):
+    """Pose sur chaque champ sa valeur d'origine, puis ce qui venait d'être tapé."""
+    for descr in champs:
+        descr["avant"] = ecriture.origine(descr)
+        if saisie is not None:
+            descr["valeur"] = saisie.get(descr["champ"], descr["valeur"])
+
+
+def _detail(request, kind, obj_id, edition=False, erreur=None, enregistres=-1,
+            saisie=None, code=200, cree=0, rattaches=-1, usages=None):
     snap = snapshot()
     obj = snap.get(kind, obj_id)
     if obj is None:
@@ -301,22 +392,12 @@ def _detail(request, kind, obj_id, edition=False, erreur=None, enregistres=0,
     # Calculé à chaque affichage, y compris en consultation : c'est ce qui décide de la
     # présence du bouton « Modifier ». Une ligne dont aucun champ n'est à toi ne doit pas
     # proposer une porte qui ne mène nulle part.
-    champs = ecriture.formulaire(snap, obj, tous=bool(edition))
-    if saisie is not None:
-        for descr in champs:
-            descr["valeur"] = saisie.get(descr["champ"], descr["valeur"])
-    # Le rattachement aux stacks, aux machines et aux noms DNS n'est pas un champ de la ligne
-    # Application : il est porté par les conteneurs, les nœuds et les enregistrements. Il rejoint pourtant les autres dans le même formulaire — sans
-    # quoi la fiche aurait deux modes d'édition et deux boutons d'enregistrement, dont un
-    # visible en lecture. Ce qui le distingue est une affaire d'écriture, pas d'écran.
-    if kind == "application" and ecriture.rattachement_ouvert():
-        champs = champs + [ecriture.champ_stacks(snap, obj)]
-    if kind == "application":
-        champs = champs + [ecriture.champ_machines(snap, obj), ecriture.champ_dns(snap, obj)]
+    champs = _champs_edition(snap, obj, tous=bool(edition))
+    _reprendre(champs, saisie)
     return render(request, "fiche.html", snap, obj=obj, rows=rows,
                   origine_commune=origine_uniforme(rows),
                   champs=champs, edition=bool(edition and champs),
-                  rattaches=rattaches,
+                  rattaches=rattaches, usages=usages or {},
                   erreur=erreur, enregistres=enregistres, cree=cree, status_code=code)
 
 
@@ -339,7 +420,10 @@ async def _formulaire(request, limite=TAILLE_MAX_FORMULAIRE):
         raise HTTPException(status_code=413, detail="formulaire trop volumineux")
     # keep_blank_values : un champ texte qu'on vient de vider arrive comme chaîne vide, et
     # doit être distingué d'un champ absent — c'est précisément ce qui efface une valeur.
-    return FormData(parse_qsl(corps.decode("utf-8"), keep_blank_values=True))
+    try:
+        return FormData(parse_qsl(corps.decode("utf-8"), keep_blank_values=True))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="formulaire illisible : UTF-8 attendu") from None
 
 
 def _meme_origine(request):
@@ -463,7 +547,7 @@ def ipam(request: Request, nouveau: int = Query(0)):
     return _vue_ipam(request, nouveau=nouveau)
 
 
-def _detail_vlan(request, obj_id, edition=False, erreur=None, enregistres=0,
+def _detail_vlan(request, obj_id, edition=False, erreur=None, enregistres=-1, cree=0,
                  saisie=None, code=200, nouvelle="", creation_erreur=None, creation=None):
     """Le VLAN a son propre gabarit — la grille d'occupation n'a d'équivalent nulle part
     ailleurs — mais le même formulaire que les autres fiches."""
@@ -473,9 +557,7 @@ def _detail_vlan(request, obj_id, edition=False, erreur=None, enregistres=0,
         raise HTTPException(status_code=404, detail="VLAN introuvable")
     rows = fiche_rows(snap, vlan)
     champs = ecriture.formulaire(snap, vlan)
-    if saisie is not None:
-        for descr in champs:
-            descr["valeur"] = saisie.get(descr["champ"], descr["valeur"])
+    _reprendre(champs, saisie)
     # Formulaire de création d'adresse, rendu une fois par page et non par case : les 256
     # cases ne diffèrent que par l'adresse, que le clic vient y déposer.
     creation_champs = ecriture.formulaire_creation(snap, "ipam")
@@ -493,20 +575,22 @@ def _detail_vlan(request, obj_id, edition=False, erreur=None, enregistres=0,
                   erreur=erreur, enregistres=enregistres,
                   creation_champs=creation_champs,
                   creation_ouverte=bool(nouvelle or creation_erreur),
-                  creation_erreur=creation_erreur, status_code=code)
+                  creation_erreur=creation_erreur, cree=cree, status_code=code)
 
 
 @app.get("/vlan/{vlan_id}")
 def vlan_detail(request: Request, vlan_id: int, edition: int = Query(0),
-                enregistres: int = Query(-1), nouvelle: str = Query("")):
-    return _detail_vlan(request, vlan_id, edition=edition, enregistres=enregistres,
+                enregistres: int = Query(-1), cree: int = Query(0), nouvelle: str = Query("")):
+    return _detail_vlan(request, vlan_id, edition=edition, enregistres=enregistres, cree=cree,
                         nouvelle=nouvelle)
 
 
 @app.get("/recherche")
 def recherche(request: Request, q: str = Query("")):
     snap = snapshot()
-    return render(request, "recherche.html", snap, q=q, results=snap.search(q))
+    trouves = snap.search(q)
+    return render(request, "recherche.html", snap, q=q, results=trouves[:store.MAX_RESULTATS],
+                  total=len(trouves))
 
 
 # Combien de temps le journal reste affiché après la fin de la collecte qui l'a fait
@@ -555,8 +639,8 @@ def etat(request: Request, demande: str = Query("")):
 
 @app.get("/noeud/{obj_id}")
 def node_detail(request: Request, obj_id: int, edition: int = Query(0),
-                enregistres: int = Query(-1)):
-    return _detail(request, "node", obj_id, edition=edition, enregistres=enregistres)
+                enregistres: int = Query(-1), cree: int = Query(0)):
+    return _detail(request, "node", obj_id, edition=edition, enregistres=enregistres, cree=cree)
 
 
 @app.get("/conteneur/{obj_id}")
@@ -671,17 +755,20 @@ async def modifier(request: Request, prefixe: str, obj_id: int):
     if obj is None:
         raise HTTPException(status_code=404, detail=f"{kind} {obj_id} introuvable")
 
-    donnees = await _formulaire(request)
+    descripteurs = _champs_edition(snap, obj, tous=True)
+    donnees, conflits = ecriture.touches(await _formulaire(request), descripteurs)
 
     def reafficher(message, code):
         """Réaffichage du formulaire tel qu'il vient d'être rempli. Le vider pour une
         option mal choisie obligerait à retaper le reste."""
-        saisie = ecriture.saisie_brute(snap, ecriture.formulaire(snap, obj, tous=True), donnees)
+        saisie = ecriture.saisie_brute(snap, descripteurs, donnees)
         if kind == "vlan":
             return _detail_vlan(request, obj_id, edition=True, erreur=message,
                                 saisie=saisie, code=code)
         return _detail(request, kind, obj_id, edition=True, erreur=message,
-                       saisie=saisie, code=code)
+                       saisie=saisie, code=code,
+                       usages={k: v for k, v in donnees.items() if k.startswith("usage.")
+                               and v.strip() != (donnees.get(f"avant.{k}") or "").strip()})
 
     # Ces rattachements voyagent dans le même formulaire mais ne s'écrivent pas sur la même
     # ligne : ils sont portés par les conteneurs, les nœuds et les enregistrements DNS. Ils partent donc
@@ -690,15 +777,19 @@ async def modifier(request: Request, prefixe: str, obj_id: int):
     soumis = set(donnees.getlist("soumis"))
     rattaches = ailleurs = 0
     try:
-        if "stack" in hors_ligne and "stack" in soumis:
-            rattaches = redacteur.rattacher_application(snap, obj, donnees)
-        if "dns" in hors_ligne and "dns" in soumis:
-            ailleurs = redacteur.rattacher_dns(snap, obj, donnees)
-        if "machine" in hors_ligne and "machine" in soumis:
-            ailleurs += redacteur.rattacher_machines(snap, obj, donnees)
-        if kind == "node":
-            ailleurs = redacteur.definir_usages(snap, obj, donnees)
-        changements = redacteur.appliquer(snap, obj, donnees, hors_ligne=hors_ligne)
+        if conflits:
+            raise ecriture.EcritureRefusee(ecriture.conflit(
+                [ecriture.LIBELLES.get(c, c) for c in conflits]))
+        with redacteur.lot():
+            if "stack" in hors_ligne and "stack" in soumis:
+                rattaches = redacteur.rattacher_application(snap, obj, donnees)
+            if "dns" in hors_ligne and "dns" in soumis:
+                ailleurs = redacteur.rattacher_dns(snap, obj, donnees)
+            if "machine" in hors_ligne and "machine" in soumis:
+                ailleurs += redacteur.rattacher_machines(snap, obj, donnees)
+            if kind == "node":
+                ailleurs = redacteur.definir_usages(snap, obj, donnees)
+            changements = redacteur.appliquer(snap, obj, donnees, hors_ligne=hors_ligne)
     except ecriture.EcritureRefusee as exc:
         return reafficher(str(exc), 400)
     except ecriture.EcritureImpossible as exc:
@@ -833,7 +924,7 @@ async def creer_vlan(request: Request):
                          creation=ecriture.saisie_brute(
                              snap, ecriture.formulaire_creation(snap, "vlan"), donnees))
     snapshot(force=True)
-    return RedirectResponse(f"/vlan/{nouvel_id}?enregistres=-1", status_code=303)
+    return RedirectResponse(f"/vlan/{nouvel_id}?cree=1", status_code=303)
 
 
 @app.post("/supprimer/{prefixe}/{obj_id}")
@@ -860,12 +951,7 @@ async def supprimer(request: Request, prefixe: str, obj_id: int):
     except ecriture.EcritureRefusee as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     snapshot(force=True)
-    retour = {"node": "/infra", "container": "/stacks", "image": "/securite",
-              "ipam": f"/vlan/{obj.vlan.id}" if kind == "ipam" and obj.vlan else "/ipam",
-              "vlan": "/ipam", "application": "/applications",
-              "cpu": "/materiel", "composant": "/materiel", "dns": "/dns",
-              "interface": obj.node.url if kind == "interface" and obj.node else "/infra"}[kind]
-    return RedirectResponse(retour, status_code=303)
+    return RedirectResponse(liste_de(obj), status_code=303)
 
 
 @app.post("/provenance/{prefixe}/{obj_id}")
@@ -925,7 +1011,8 @@ async def rattacher_application(request: Request, obj_id: int):
     if app_obj is None:
         raise HTTPException(status_code=404, detail="application introuvable")
     try:
-        ecrits = redacteur.rattacher_application(snap, app_obj, donnees)
+        with redacteur.lot():
+            ecrits = redacteur.rattacher_application(snap, app_obj, donnees)
     except (ecriture.EcritureRefusee, ecriture.EcritureImpossible) as exc:
         return _detail(request, "application", obj_id, erreur=str(exc), code=400)
     if ecrits:
@@ -968,6 +1055,31 @@ def base_indisponible(request: Request, exc: Exception):
         status_code=503)
 
 
+@app.exception_handler(StarletteHTTPException)
+@app.exception_handler(RequestValidationError)
+async def page_erreur(request: Request, exc: Exception):
+    """Un refus dans la console s'affiche en page, avec de quoi repartir. L'API et le MCP
+    gardent leur JSON."""
+    api_ = request.url.path.startswith(("/api/", "/mcp"))
+    if isinstance(exc, RequestValidationError):
+        if api_:
+            return await request_validation_exception_handler(request, exc)
+        exc = StarletteHTTPException(404)  # /noeud/abc : aucune page à cette adresse
+    assert isinstance(exc, StarletteHTTPException)
+    if api_:
+        return await http_exception_handler(request, exc)
+    detail = {"Not Found": "Aucune page à cette adresse.",
+              "Method Not Allowed": "Cette adresse ne s'ouvre pas directement."}.get(exc.detail, exc.detail)
+    try:
+        snap = snapshot()
+    except (store.BaseIndisponible, BaseInaccessible) as panne:
+        return base_indisponible(request, panne)
+    reponse = render(request, "erreur.html", snap, detail=detail, code=exc.status_code,
+                     status_code=exc.status_code)
+    reponse.headers.update(exc.headers or {})
+    return reponse
+
+
 # --------------------------------------------------------------------------- portes
 
 # Administration : même gabarits, même absence d'authentification que le reste de
@@ -1006,6 +1118,17 @@ def livez():
     une panne qu'un redémarrage n'arrange pas.
     """
     return "ok"
+
+
+@app.get("/version", response_class=PlainTextResponse)
+def version_servie():
+    """Relue par les pages ouvertes : elles proposent de recharger quand elle change."""
+    return version.libelle()
+
+
+@app.get("/nouveautes")
+def nouveautes(request: Request):
+    return render(request, "nouveautes.html", snapshot(), versions=version.nouveautes())
 
 
 @app.get("/healthz", response_class=PlainTextResponse)

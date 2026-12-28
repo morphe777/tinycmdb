@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cmdb import modele
+from cmdb.depot import PARIS
 from starlette.datastructures import FormData
 
 from . import ecriture, schema, store
@@ -50,7 +51,10 @@ def resume(obj):
     if obj.kind == "stack":
         return {"type": "stack", "cle": obj.key, "nom": obj.name,
                 "hote": obj.host.name if obj.host else None}
-    return {"type": PREFIXES[obj.kind], "id": obj.id, "nom": obj.name, "url": obj.url}
+    sortie = {"type": PREFIXES[obj.kind], "id": obj.id, "nom": obj.name, "url": obj.url}
+    if getattr(obj, "perdu", False):
+        sortie["perdu"] = True  # dit seulement quand c'est vrai
+    return sortie
 
 
 def _resumes(objets):
@@ -194,13 +198,17 @@ _OPERATEURS = (">=", "<=", "!=", ">", "<", "=")
 def _comparer(valeur, attendu):
     """Vrai si `valeur` (celle de l'objet) satisfait `attendu` (celle du filtre).
 
-    Une liste (rôles, applications) satisfait le filtre si l'un de ses éléments le fait ;
+    Une liste (rôles, applications) satisfait le filtre si l'un de ses éléments le fait, et
+    un `!=` si aucun n'est la valeur ;
     un texte est comparé sans tenir compte de la casse ; un nombre peut être comparé
     (`>=16`) ; `null` désigne un champ vide, et `"!="` + rien un champ renseigné.
     """
     if isinstance(valeur, list):
-        if attendu is None:
-            return not valeur
+        texte = "" if attendu is None else str(attendu).strip()
+        if texte in ("", "=", "!="):
+            return bool(valeur) == (texte == "!=")
+        if texte.startswith("!="):  # aucun des éléments, pas « un autre que lui »
+            return all(_comparer(v, attendu) for v in valeur)
         return any(_comparer(v, attendu) for v in valeur)
     if attendu is None:
         return _vide(valeur)
@@ -373,7 +381,7 @@ def capacite(snap):
             "vcpu_par_coeur_physique": e["vcpu_par_coeur"],
             "ram_go": e["ram_capacite"], "ram_allouee_demarres_go": e["ram"],
             "ram_allouee_total_go": e["ram_total"],
-            "ram_libre_go": (e["ram_capacite"] - e["ram"]) if e["ram_capacite"] else None,
+            "ram_libre_go": round(e["ram_capacite"] - e["ram"], 1) if e["ram_capacite"] else None,
             "ram_type": hv.sel("RAM_type"), "ram_ecc": hv.sel("RAM_ECC"),
             "ram_max_go": hv.num("RAM_max_Gb"),
             "disques_go": e["disques_go"],
@@ -398,10 +406,25 @@ def stack(snap, st):
     }
 
 
-def a_traiter(snap):
+def stacks(snap, hote=None):
+    trouvees = sorted(snap.stacks, key=lambda st: st.key.lower())
+    if hote:
+        noms = {n.name.lower() for n in snap.nodes}
+        if hote.strip().lower() not in noms:
+            raise Introuvable(f"hôte inconnu : « {hote} »")
+        trouvees = [st for st in trouvees if st.host and st.host.name.lower() == hote.strip().lower()]
+    return [stack(snap, st) for st in trouvees]
+
+
+def a_traiter(snap, file=None):
+    """Toutes les files, 50 objets au plus chacune ; ou une seule, en entier."""
+    files = [q for q in snap.queues if not file or q["key"] == file]
+    if not files:
+        raise Introuvable(f"file inconnue : « {file} ». Files : "
+                          + ", ".join(q["key"] for q in snap.queues))
     return [{"cle": q["key"], "libelle": q["label"], "explication": q["hint"],
              "gravite": q["severity"], "nombre": q["count"],
-             "objets": _resumes(q["objets"][:50])} for q in snap.queues]
+             "objets": _resumes(q["objets"] if file else q["objets"][:50])} for q in files]
 
 
 def sursis(snap):
@@ -426,22 +449,26 @@ def etat(snap):
 
 
 def journal(depot, type_public=None, ident=None, acteur=None, limite=50, depuis=None,
-            champ=None):
+            champ=None, avant_id=None):
     kind = kind_de(type_public) if type_public else None
+    if any(n is not None and not 0 <= n < 2**63 for n in (ident, avant_id)):
+        raise Introuvable("`id` et `avant_id` : identifiant hors limites")
     if depuis:
         try:
             moment = datetime.fromisoformat(str(depuis).replace("Z", "+00:00"))
         except ValueError:
             raise Introuvable(f"`depuis` : date ISO 8601 attendue (« 2026-11-17 » ou "
                               f"« 2026-11-17T08:00:00Z »), « {depuis} » reçu")
-        if moment.tzinfo is None:
-            moment = moment.replace(tzinfo=timezone.utc)
-        depuis = moment.astimezone(timezone.utc).isoformat()
+        try:
+            depuis = (moment if moment.tzinfo else moment.replace(tzinfo=PARIS)).astimezone(
+                timezone.utc).isoformat()
+        except OverflowError:
+            raise Introuvable(f"`depuis` : date hors limites, « {depuis} » reçu") from None
     entrees = depot.journal(limite=max(1, min(limite, 500)), kind=kind, ident=ident,
-                            acteur=acteur, depuis=depuis, champ=champ)
+                            acteur=acteur, depuis=depuis, champ=champ, avant_id=avant_id,
+                            inventaire=True)  # ni réglages, ni jetons, ni sauvegardes
     for e in entrees:
-        tab = e.pop("tab", None)
-        e["type"] = PREFIXES.get(tab) if tab else None
+        e["type"] = PREFIXES.get(e.pop("tab"))
     return entrees
 
 

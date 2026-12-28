@@ -13,6 +13,8 @@ dans le référentiel, une fois par modèle.
 import json
 import re
 
+from cmdb.depot import masquer_env
+
 # --------------------------------------------------------------------------- architecture
 
 # Vocabulaire de Docker (`linux/amd64`…), celui des plateformes d'une image : c'est ce qui
@@ -199,7 +201,7 @@ def config_texte(config):
             valeur = json.dumps(valeur, ensure_ascii=False)
         texte = str(valeur).rstrip()
         lignes.append(f"{cle}: " + texte.replace("\n", "\n  "))
-    return "\n".join(lignes) or None
+    return masquer_env("\n".join(lignes)) or None
 
 
 # --------------------------------------------------------------------------- passthrough
@@ -436,9 +438,11 @@ def composants_disques(hote, disques):
         if serie.lower() in ("", "unknown", "none"):
             serie = None
         modele = (d.get("model") or "").strip() or None
+        # Proxmox publie sous ce nom la vie RESTANTE (100 = neuf), et affiche lui-même le
+        # complément.
         usure = d.get("wearout")
         try:
-            usure = int(usure)
+            usure = min(100, max(0, round(100 - float(usure))))
         except (TypeError, ValueError):
             usure = None
         taille = d.get("size")

@@ -42,7 +42,7 @@
           {% if v.sel('zone') %}<span class="badge badge-role">{{ v.sel('zone') }}</span>{% endif %}
         </span>
         {% if v.network and v.network.prefixlen == 24 %}
-        <span class="vlan-jauge" title="{{ v.ips|length }} adresses documentées sur 254">
+        <span class="vlan-jauge" data-bulle="{{ v.ips|length }} adresses documentées sur 254">
           <i style="width:{{ (100 * v.ips|length / 254)|round(1) }}%"></i>
         </span>
         {% endif %}

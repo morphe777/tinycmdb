@@ -58,20 +58,30 @@
       <td><a href="/admin/journal?acteur={{ (':' ~ j.nom)|urlencode }}">{{ j.nom }}</a></td>
       <td class="mono">{{ j.prefixe }}…</td>
       <td>{{ 'écriture' if j.droits == 'ecriture' else 'lecture' }}</td>
-      <td>{{ j.cree[:10] }}</td>
-      <td>{{ j.expire[:10] if j.expire else 'jamais' }}</td>
-      <td>{{ j.dernier_usage[:16]|replace('T', ' ') if j.dernier_usage else 'jamais' }}</td>
+      <td data-tri="{{ j.cree }}">{{ j.cree|datefr('%d/%m/%Y') }}</td>
+      <td data-tri="{{ j.expire or '' }}">{{ j.expire|datefr('%d/%m/%Y') if j.expire else 'jamais' }}</td>
+      <td data-tri="{{ j.dernier_usage or '' }}">{{ j.dernier_usage|datefr if j.dernier_usage else 'jamais' }}</td>
       <td class="actions">
         <div class="actions-ligne">
           {% if j.revoque %}
-          <span class="badge badge-neutre">révoqué {{ j.revoque[:10] }}</span>
-          <form method="post" action="/admin/jetons/{{ j.id }}/supprimer">
-            <button type="submit" class="bouton bouton-ligne">Supprimer</button>
-          </form>
+          <span class="badge badge-neutre">révoqué {{ j.revoque|datefr('%d/%m/%Y') }}</span>
+          <details class="geste-repli">
+            <summary class="bouton bouton-ligne">Supprimer…</summary>
+            <form method="post" action="/admin/jetons/{{ j.id }}/supprimer" class="ligne-form geste-panneau">
+              <label class="bascule"><input type="checkbox" name="confirme" value="1" required>
+                retirer ce jeton de la liste</label>
+              <button type="submit" class="bouton bouton-danger">Supprimer</button>
+            </form>
+          </details>
           {% else %}
-          <form method="post" action="/admin/jetons/{{ j.id }}/revoquer">
-            <button type="submit" class="bouton bouton-ligne bouton-danger">Révoquer</button>
-          </form>
+          <details class="geste-repli">
+            <summary class="bouton bouton-ligne">Révoquer…</summary>
+            <form method="post" action="/admin/jetons/{{ j.id }}/revoquer" class="ligne-form geste-panneau">
+              <label class="bascule"><input type="checkbox" name="confirme" value="1" required>
+                refuser ce jeton dès maintenant, sans retour</label>
+              <button type="submit" class="bouton bouton-danger">Révoquer</button>
+            </form>
+          </details>
           {% endif %}
         </div>
       </td>

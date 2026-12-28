@@ -6,11 +6,10 @@ l'image (voir Dockerfile) et appelé en ligne de commande avec la liste d'images
 
 Deux modes d'appel (voir main.py:run_cup_pass, qui décide lequel utiliser par image) :
 - `socket=None` -> `-s none`, aucun accès Docker, juste des appels registre. Marche pour
-  toute image à tag versionné, et pour un `latest` dont on a substitué la vraie version
-  (label OCI) au tag.
+  toute image à tag versionné.
 - `socket="tcp://host:port"` -> pointe vers le docker-socket-proxy en lecture seule d'UN
   hôte donné (même principe que pour le collecteur, jamais un accès direct). Seul moyen de
-  vérifier un `latest` sans label : comparaison par empreinte, pas de version lisible.
+  vérifier un `latest` : comparaison par empreinte, pas de version lisible.
 """
 
 import json

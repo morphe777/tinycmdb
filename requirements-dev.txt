@@ -1,0 +1,8 @@
+# Contrôles avant une version : tests, lint, typage. Rien de ceci n'entre dans l'image.
+-r requirements.txt
+httpx==0.29.0
+mypy==2.5.0
+playwright==1.66.1
+pytest==9.2.0
+ruff==0.17.8
+types-requests==2.33.0.20261030

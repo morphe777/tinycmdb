@@ -43,7 +43,10 @@ _MAX_HTML = 200_000
 def origin_of(url):
     if not url:
         return None
-    parts = urlsplit(url.strip())
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:  # adresse mal formée, entrée avant que la saisie ne la refuse
+        return None
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return None
     return f"{parts.scheme}://{parts.netloc}"
@@ -128,18 +131,27 @@ class FaviconResolver:
 
     def _decouvrir(self, origin):
         try:
-            resp = requests.get(origin, timeout=self.timeout, verify=self.verify_tls,
-                                stream=True, headers={"Accept": "text/html"})
+            # Les redirections, sur la même machine seulement : une application ne doit pas
+            # pouvoir faire lire à la console une autre adresse du réseau.
+            url, hote = origin, urlsplit(origin).hostname
+            for _ in range(5):
+                resp = requests.get(url, timeout=self.timeout, verify=self.verify_tls, stream=True,
+                                    headers={"Accept": "text/html"}, allow_redirects=False)
+                if not resp.is_redirect:
+                    break
+                url = urljoin(url, resp.headers["Location"])
+                if urlsplit(url).hostname != hote or urlsplit(url).scheme not in ("http", "https"):
+                    return None
             # Pas de raise_for_status : une page de connexion renvoyée en 401 ou 403 reste
             # une vraie page, et déclare son icône comme n'importe quelle autre. Le code de
             # retour dit si l'accès est accordé, pas si le document est exploitable.
             if "html" not in resp.headers.get("Content-Type", ""):
                 return None
             html = resp.raw.read(_MAX_HTML, decode_content=True).decode("utf-8", "replace")
+            return self._meilleur_lien(html, url)
         except Exception as exc:
             logger.debug("Icône introuvable pour %s : %s", origin, exc)
             return None
-        return self._meilleur_lien(html, origin)
 
     @staticmethod
     def _meilleur_lien(html, base):
@@ -166,4 +178,4 @@ class FaviconResolver:
                 meilleur, meilleur_score = href.group(1).strip(), score
         if not meilleur or meilleur.startswith("data:"):
             return None
-        return urljoin(base + "/", meilleur)
+        return urljoin(base, meilleur)

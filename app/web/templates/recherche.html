@@ -2,20 +2,17 @@
 {% import "macros.html" as m with context %}
 {% block titre %}Recherche{% endblock %}
 
-{% set types = {'node': 'nœud', 'container': 'conteneur', 'image': 'image',
-                'ipam': 'adresse', 'vlan': 'VLAN', 'application': 'application',
-                'stack': 'stack', 'dns': 'DNS'} %}
-
 {% block contenu %}
 <div class="page">
   <h1>Recherche</h1>
 
   <section class="bloc">
-    <h2>{% if q|length >= 2 %}{{ results|length }} résultat{{ 's' if results|length > 1 }} pour « {{ q }} »
+    <h2>{% if q|length >= 2 %}{{ total }} résultat{{ 's' if total > 1 }} pour « {{ q }} »
         {% else %}Recherche globale{% endif %}
       {% call m.aide("Portée de la recherche") %}
-        <p>La recherche porte simultanément sur les nœuds, conteneurs, images, adresses,
-          VLAN, applications, stacks et noms DNS.</p>
+        <p>La recherche porte sur tout l'inventaire : machines, matériel, conteneurs,
+          images, interfaces, adresses, VLAN, applications, stacks et noms DNS. Les accents
+          et les majuscules ne comptent pas.</p>
         <p>Sont interrogés les noms, mais aussi les adresses IP et MAC, les noms d'hôte,
           les empreintes d'image, les systèmes d'exploitation, les rôles, les ports et les
           chemins de déploiement.</p>
@@ -29,22 +26,25 @@
     {% elif not results %}
       <p class="rien">Aucune correspondance.</p>
     {% else %}
+    {% if total > results|length %}
+    <p class="note">Les {{ results|length }} premiers sont affichés : préciser la recherche pour voir les autres.</p>
+    {% endif %}
     <ul class="resultats">
       {% for o in results %}
       <li>
-        <span class="res-type">{{ types[o.kind] }}</span>
+        <span class="res-type">{{ LIBELLE_TYPE[o.kind] }}</span>
         {% if o.kind == 'stack' %}{{ m.stack_lien(o) }}{% else %}{{ m.lien(o) }}{% endif %}
         <span class="res-meta">
           {% if o.kind == 'node' %}{{ o.sel('Type') }}{% if o.get('OS') %} · {{ o.get('OS') }}{% endif %}
             {% if o.ips %} · {{ o.ips|map(attribute='name')|join(', ') }}{% endif %}
           {% elif o.kind == 'container' %}{% if o.host %}sur {{ o.host.name }}{% endif %}
             {% if o.stack %} · stack {{ o.stack.name }}{% endif %}
-          {% elif o.kind == 'image' %}{{ o.get('Registry') }}{% if o.get('Tag') %} · {{ o.get('Tag') }}{% endif %}
+          {% elif o.kind == 'image' %}{{ o.get('Registry') or '' }}{% if o.get('Tag') %} · {{ o.get('Tag') }}{% endif %}
           {% elif o.kind == 'ipam' %}{% if o.get('Hostname') %}{{ o.get('Hostname') }}{% endif %}
             {% if o.get('Vendor') %} · {{ o.get('Vendor') }}{% endif %}
           {% elif o.kind == 'interface' %}{{ o.get('Addresses') or '' }}{% if o.get('Usage') %} · {{ o.get('Usage') }}{% endif %}
-          {% elif o.kind == 'dns' %}{{ o.sel('Type') }} · {{ o.get('Target') }}
-          {% elif o.kind == 'vlan' %}{{ o.get('subnet') }}
+          {% elif o.kind == 'dns' %}{{ o.sel('Type') }} · {{ o.get('Target') or '' }}
+          {% elif o.kind == 'vlan' %}{{ o.get('subnet') or '' }}
           {% elif o.kind == 'application' %}{{ o.containers|length }} conteneurs
           {% elif o.kind == 'stack' %}{% if o.host %}sur {{ o.host.name }} · {% endif %}{{ o.containers|length }} conteneurs
           {% endif %}

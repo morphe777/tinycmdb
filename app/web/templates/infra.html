@@ -26,7 +26,7 @@
   {% if n.get('vCPU') or adresses or n.containers %}
   <div class="arbre-meta">
     {% if n.get('vCPU') %}{{ n.get('vCPU') }} vCPU{% endif %}
-    {% if n.get('RAM_Gb') %} · {{ n.get('RAM_Gb') }} Go{% endif %}
+    {% if n.get('RAM_Gb') %} · {{ n.get('RAM_Gb')|nombre }} Go{% endif %}
     {% for ip in adresses %} · <a href="{{ ip.url }}"><code>{{ ip.name }}</code></a>{% endfor %}
     {% if n.containers %} · <a href="{{ n.url }}">{{ n.containers|length }} conteneurs</a>{% endif %}
     {% if not n.is_manual and n.sel('Type') in ('VM', 'LXC') and not n.get('Backup') %}
@@ -77,7 +77,7 @@
     <section class="carte-infra {{ 'carte-large' if hv.children|length > 6 }}">
       <h3 class="carte-titre">{{ m.lien(hv) }}
         <span class="compte">{{ hv.children|length }} invités ·
-          {{ hv.get('vCPU') }} vCPU · {{ hv.get('RAM_Gb') }} Go{% if hv.cpu %} ·
+          {{ hv.get('vCPU') }} vCPU · {{ hv.get('RAM_Gb')|nombre }} Go{% if hv.cpu %} ·
           <a href="{{ hv.cpu.url }}">{{ hv.cpu.name }}</a>{% endif %}</span>
       </h3>
       <ul class="arbre">

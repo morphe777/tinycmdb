@@ -120,7 +120,7 @@
         resume.textContent = choisis.length + " " + (resume.dataset.unite || "éléments");
       }
       resume.classList.toggle("combo-vide", choisis.length === 0);
-      declencheur.title = choisis.length > 2 ? choisis.join(", ") : "";
+      declencheur.dataset.bulle = choisis.length > 2 ? choisis.join(", ") : "";
     }
 
     function appliquerFiltre() {
@@ -178,6 +178,7 @@
     }
     combo.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && !panneau.hidden) {
+        e.preventDefault();   // sinon le navigateur ferme aussi la fenêtre qui contient la liste
         e.stopPropagation();
         ouvrir(false);
         declencheur.focus();
@@ -215,7 +216,7 @@
 (function () {
   function modaliser(dialogue) {
     if (typeof dialogue.showModal !== "function") { return false; }
-    if (dialogue.open) { dialogue.close(); }
+    dialogue.removeAttribute("open");
     dialogue.showModal();
     return true;
   }
@@ -223,6 +224,12 @@
   // Formulaire déjà ouvert par le serveur (lien suivi sans script, ou création refusée
   // qu'on réaffiche remplie) : on le passe en modale pour une présentation identique.
   document.querySelectorAll("dialog.dialogue[open]").forEach(modaliser);
+
+  document.querySelectorAll("dialog.dialogue").forEach(function (dialogue) {
+    dialogue.addEventListener("close", function () {
+      history.replaceState(null, "", dialogue.querySelector("[data-fermer]").getAttribute("href"));
+    });
+  });
 
   document.addEventListener("click", function (e) {
     var lien = e.target.closest && e.target.closest("[data-nouvelle]");
@@ -246,11 +253,6 @@
       if (!boite) { return; }
       e.preventDefault();
       boite.close();
-      // L'adresse de la page porte encore le paramètre qui a ouvert le formulaire :
-      // la nettoyer évite qu'un rechargement le rouvre.
-      if (window.history && history.replaceState && location.search.indexOf("nouvelle=") !== -1) {
-        history.replaceState(null, "", location.pathname);
-      }
     }
   });
 })();
@@ -480,7 +482,7 @@
 // sur la page.
 (function () {
   var IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?!\d)/;
-  var NOMBRE = /^-?\d[\d\u202f\u00a0]*([.,]\d+)?/;
+  var HEXA = /^[0-9a-f]{2,4}(:[0-9a-f]{2}){1,5}(\.[0-7])?$/i;
   var ISO = /^\d{4}-\d{2}-\d{2}/;
   var comparateur = new Intl.Collator("fr", { numeric: true, sensitivity: "base" });
 
@@ -493,17 +495,14 @@
     }
     brut = brut.trim();
     if (!brut || brut === "—") { return null; }
+    if (cellule.dataset.tri !== undefined && !isNaN(brut)) { return { n: +brut }; }
+    if (HEXA.test(brut)) { return { n: parseInt(brut.replace(/[:.]/g, ""), 16) }; }
     var ip = IPV4.exec(brut);
     if (ip) {
       return { n: ((+ip[1] * 256 + +ip[2]) * 256 + +ip[3]) * 256 + +ip[4] };
     }
     // Une date ISO commence par un nombre mais se trie comme du texte, à la minute près.
     if (ISO.test(brut)) { return { t: brut }; }
-    var nombre = NOMBRE.exec(brut);
-    if (nombre) {
-      var valeur = parseFloat(nombre[0].replace(/[\s\u202f\u00a0]/g, "").replace(",", "."));
-      if (!isNaN(valeur)) { return { n: valeur }; }
-    }
     return { t: brut };
   }
 
@@ -591,4 +590,89 @@
     var retenue = preference && preference.colonne ? titres.indexOf(preference.colonne) : -1;
     if (retenue !== -1) { trier(retenue, !!preference.montant); }
   });
+})();
+
+(function () {
+  var annuler = document.querySelector(".barre-form a.bouton:not([data-fermer])");
+  if (!annuler) { return; }
+  // Une page qui revient avec un refus porte déjà une saisie.
+  var modifie = !!document.querySelector(".alerte-form");
+  annuler.closest("form").addEventListener("input", function () { modifie = true; });
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || e.target.type === "search" || document.querySelector(
+        "dialog[open], details.aide[open], .sous-menu-groupe[open], .combo-actif .combo-panneau:not([hidden])")) { return; }
+    if (!modifie || confirm("Abandonner les modifications ?")) { location.assign(annuler.href); }
+  }, true);
+})();
+
+// ---------------------------------------------------------------- infobulles
+// `data-bulle` au lieu de `title` : même texte, montré aussi au clavier et sans délai.
+(function () {
+  var bulle = document.createElement("div");
+  bulle.className = "bulle";
+  bulle.setAttribute("popover", "manual");
+  bulle.setAttribute("aria-hidden", "true");
+  document.body.appendChild(bulle);
+  // La bulle se voit ; un lecteur d'écran, lui, lit la description de l'élément.
+  document.querySelectorAll("[data-bulle]:not([aria-label])").forEach(function (e) {
+    e.setAttribute("aria-description", e.dataset.bulle);
+  });
+  function fermer() { if (bulle.matches(":popover-open")) { bulle.hidePopover(); } }
+  function montrer(e) {
+    var cible = e.target.closest("[data-bulle]");
+    fermer();
+    if (!cible || !cible.dataset.bulle) { return; }
+    bulle.textContent = cible.dataset.bulle;
+    bulle.showPopover();
+    var c = cible.getBoundingClientRect(), b = bulle.getBoundingClientRect();
+    bulle.style.left = Math.max(8, Math.min(c.left + c.width / 2 - b.width / 2, innerWidth - b.width - 8)) + "px";
+    bulle.style.top = (c.top > b.height + 14 ? c.top - b.height - 6 : c.bottom + 6) + "px";
+  }
+  document.addEventListener("mouseover", montrer);
+  document.addEventListener("focusin", montrer);
+  document.addEventListener("focusout", fermer);
+  document.addEventListener("scroll", fermer, true);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") { fermer(); } });
+})();
+
+// ---------------------------------------------------------------- pied de page
+// La version ouvre les nouveautés dans une fenêtre ; sans script, le lien mène à la page.
+// Et une page restée ouverte propose de recharger quand la version servie a changé.
+(function () {
+  var lien = document.querySelector("a[data-version]");
+  if (!lien || !window.fetch) { return; }
+
+  lien.addEventListener("click", function (e) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || typeof HTMLDialogElement !== "function") { return; }
+    e.preventDefault();
+    fetch(lien.href).then(function (r) { return r.ok ? r.text() : Promise.reject(r.status); }).then(function (page) {
+      var corps = new DOMParser().parseFromString(page, "text/html").getElementById("nouveautes");
+      var boite = document.createElement("dialog");
+      boite.className = "dialogue dialogue-nouveautes";
+      boite.setAttribute("aria-label", "Nouveautés");
+      boite.innerHTML = '<header class="dialogue-tete"><h2>Nouveautés</h2>'
+        + '<a class="dialogue-fermer" href="#" aria-label="Fermer" data-fermer>×</a></header>';
+      while (corps.firstChild) { boite.appendChild(corps.firstChild); }
+      boite.addEventListener("close", function () { boite.remove(); });
+      document.body.appendChild(boite);
+      boite.showModal();
+    }).catch(function () { location.assign(lien.href); });
+  });
+
+  var annoncee = false;
+  function verifier() {
+    if (annoncee || document.hidden) { return; }
+    fetch("/version", { cache: "no-store" }).then(function (r) { return r.ok ? r.text() : null; }).then(function (servie) {
+      if (annoncee || !servie || servie === lien.dataset.version) { return; }
+      annoncee = true;
+      var bouton = document.createElement("button");
+      bouton.type = "button";
+      bouton.className = "pied-nouvelle";
+      bouton.textContent = "Nouvelle version : recharger";
+      bouton.addEventListener("click", function () { location.reload(); });
+      lien.after(bouton);
+    }).catch(function () { /* console arrêtée ou réseau coupé : on redemandera */ });
+  }
+  setInterval(verifier, 5 * 60 * 1000);
+  document.addEventListener("visibilitychange", verifier);
 })();

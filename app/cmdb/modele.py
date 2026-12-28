@@ -63,7 +63,7 @@ TABLES = {
         Champ("Status", "select", "status"),
         Champ("OS", "texte", "os"),
         Champ("vCPU", "entier", "vcpu"),
-        Champ("RAM_Gb", "entier", "ram_gb"),
+        Champ("RAM_Gb", "decimal", "ram_gb"),  # un conteneur de 512 Mio fait 0,5 Go
         Champ("Disk_Gb", "entier", "disk_gb"),
         Champ("Roles", "multi"),
         # Adresse IPAM du nœud où écoute son socket-proxy Docker (migration 005).
@@ -110,6 +110,9 @@ TABLES = {
         Champ("Ports", "texte", "ports"),
         # Adresses propres, dans un VLAN du référentiel (migration 009).
         Champ("Addresses", "texte", "addresses"),
+        # Version annoncée par l'image, et montages « source:destination » (migration 010).
+        Champ("Label_version", "texte", "label_version"),
+        Champ("Mounts", "texte", "mounts"),
         Champ("Restart_policy", "select", "restart_policy"),
         Champ("Stack", "texte", "stack"),
         Champ("Compose_path", "texte", "compose_path"),

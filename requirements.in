@@ -1,0 +1,17 @@
+# Dépendances directes. `requirements.txt` en est tiré, dépendances indirectes comprises : c'est
+# lui qu'installe l'image, pour que deux constructions donnent la même. Après un changement :
+#   uv pip compile requirements.in -o requirements.txt --python-version 3.14 --python-platform linux
+
+# Collecteur
+requests==2.34.2
+
+# Console web (service `web` de compose.yaml, voir app/web/). Le collecteur n'en a pas
+# besoin, mais les deux services partagent la même image : une seule liste, un seul build.
+fastapi==0.141.1
+jinja2==3.1.6
+uvicorn==0.52.4
+
+# Serveur MCP de la console (app/web/mcp_serveur.py), monté sur /mcp à côté de l'API.
+# Épinglé comme le reste : le protocole évolue vite et un agent qui se connecte ne doit pas
+# découvrir un changement d'outils au hasard d'une reconstruction.
+mcp==2.3.0

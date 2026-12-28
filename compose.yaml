@@ -8,11 +8,10 @@ name: tinycmdb
 services:
   collector:
     build: .
-    # Étiquette de version en plus de `latest` : sans elle, revenir à la version
-    # précédente après une régression suppose de la reconstruire, donc de savoir à quel
-    # commit — ce qui est précisément ce qu'on n'a plus sous la main ce jour-là.
-    image: ghcr.io/morphe777/tinycmdb:0.13.1
+    # Pour revenir en arrière, remplacer `latest` par le numéro de la version voulue.
+    image: ghcr.io/morphe777/tinycmdb:latest
     container_name: tinycmdb-collector
+    user: "1000:1000"
     # Le nom d'hôte, que Docker fixerait sinon à l'identifiant du conteneur — un hachis
     # illisible dans les journaux comme dans une invite de commande.
     hostname: tinycmdb-collector
@@ -49,8 +48,9 @@ services:
   # commande différente : une seule construction, un seul jeu de dépendances.
   web:
     build: .
-    image: ghcr.io/morphe777/tinycmdb:0.13.1
+    image: ghcr.io/morphe777/tinycmdb:latest
     container_name: tinycmdb-console
+    user: "1000:1000"
     hostname: tinycmdb-console
     restart: unless-stopped
     depends_on:
@@ -62,6 +62,9 @@ services:
               "--no-server-header", "--proxy-headers"]
     env_file:
       - .env
+    environment:
+      # La console ne parle pas à Proxmox : elle n'a pas à en connaître le jeton.
+      PROXMOX_TOKEN: ""
     ports:
       # Publié sur l'IP du VLAN management de l'hôte, jamais 0.0.0.0 : cette console
       # agrège tout l'inventaire, elle n'a rien à faire sur les autres segments.

@@ -6,6 +6,7 @@ et stockage.py) : ajouter une source ne doit jamais dupliquer cette logique.
 """
 
 import logging
+import re
 import socket
 
 import requests
@@ -72,7 +73,7 @@ def collect(cfg):
             "Type": "Physical",
             "Status": "Running" if hv.get("status") == "online" else "Stopped",
             "vCPU": hv.get("maxcpu"),
-            "RAM_Gb": _bytes_to_gb(hv.get("maxmem")),
+            "RAM_Gb": _bytes_to_gb(hv.get("maxmem"), 1),
             "Disk_Gb": _bytes_to_gb(hv.get("maxdisk")),
             "Roles": ["Hypervisor"],
         }
@@ -110,6 +111,7 @@ def collect(cfg):
             "interfaces": interfaces,
         })
 
+    pools = {g.get("pool") for g in guests}
     for g in guests:
         guest_type = _GUEST_TYPE_MAP.get(g.get("type"))
         if not guest_type:
@@ -128,7 +130,7 @@ def collect(cfg):
             "vmid": vmid,
             "Status": "Running" if status == "running" else "Stopped",
             "vCPU": g.get("maxcpu"),
-            "RAM_Gb": _bytes_to_gb(g.get("maxmem")),
+            "RAM_Gb": _bytes_to_gb(g.get("maxmem"), 1),
             "Disk_Gb": _bytes_to_gb(g.get("maxdisk")),
         }
         config = probe.get("config")
@@ -148,7 +150,7 @@ def collect(cfg):
         if guest_type == "VM" and probe.get("guest_agent") is not None:
             fields["Guest_agent"] = probe["guest_agent"]
 
-        is_backed_up = _is_backed_up(vmid, backup_coverage)
+        is_backed_up = _is_backed_up(g, backup_coverage, pools)
         if is_backed_up is not None:
             fields["Backup"] = is_backed_up
 
@@ -301,34 +303,38 @@ def _load_backup_coverage(session, cfg):
         logger.warning("Jobs de backup Proxmox indisponibles, champ 'backup' non touché ce passage")
         return None
 
-    covers_all = False
-    included, excluded = set(), set()
-    for job in jobs:
-        if str(job.get("enabled", "1")) not in ("1", "true", "True"):
-            continue
-        if str(job.get("all", "0")) == "1":
-            covers_all = True
-            excluded |= _parse_vmid_list(job.get("exclude"))
-        else:
-            included |= _parse_vmid_list(job.get("vmid"))
+    return _jobs_actifs(jobs)
 
-    return {"covers_all": covers_all, "included": included, "excluded": excluded}
+
+def _jobs_actifs(jobs):
+    return [j for j in jobs if str(j.get("enabled", "1")) in ("1", "true", "True")]
 
 
 def _parse_vmid_list(raw):
-    if not raw:
-        return set()
-    return {int(x) for x in str(raw).split(",") if x.strip().isdigit()}
+    return {int(x) for x in re.split(r"[\s,;]+", str(raw or "")) if x.isdecimal()}
 
 
-def _is_backed_up(vmid, coverage):
-    if coverage is None:
+def _is_backed_up(invite, jobs, pools_visibles):
+    """Même règle que vzdump (PVE::VZDump::get_included_guests) : chaque job se juge à part,
+    et un seul suffit. Un pool que le jeton n'a pas le droit de voir laisse la réponse
+    inconnue."""
+    if jobs is None:
         return None
-    if vmid in coverage["excluded"]:
-        return False
-    if vmid in coverage["included"]:
-        return True
-    return coverage["covers_all"]
+    inconnu = False
+    for job in jobs:
+        if job.get("node") and job["node"] != invite.get("node"):
+            continue
+        if job.get("pool"):
+            couvert = invite.get("pool") == job["pool"]
+            inconnu |= job["pool"] not in pools_visibles
+        elif job.get("vmid"):
+            couvert = invite["vmid"] in _parse_vmid_list(job["vmid"])
+        else:
+            couvert = (str(job.get("all", "0")) == "1"
+                       and invite["vmid"] not in _parse_vmid_list(job.get("exclude")))
+        if couvert:
+            return True
+    return None if inconnu else False
 
 
 def _probe_lxc(session, cfg, node, vmid):
@@ -426,8 +432,9 @@ def _adresses(interfaces):
             for i in interfaces or [] for ip in i["adresses"] or []]
 
 
-def _bytes_to_gb(value):
-    """RAM_Gb et Disk_Gb sont des entiers : arrondi à l'entier."""
+def _bytes_to_gb(value, decimales=0):
+    """Arrondi à l'entier, ou au dixième pour la mémoire."""
     if value is None:
         return None
-    return round(value / (1024 ** 3))
+    n = round(value / (1024 ** 3), decimales)
+    return int(n) if n == int(n) else n

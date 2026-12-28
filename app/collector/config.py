@@ -27,7 +27,10 @@ def _get_int(name, default):
     value = os.environ.get(name)
     if value is None or value.strip() == "":
         return default
-    return int(value)
+    try:
+        return int(value)
+    except ValueError:
+        raise ConfigError(f"{name} : nombre entier attendu, reçu « {value} »") from None
 
 
 def _parse_docker_hosts(raw):

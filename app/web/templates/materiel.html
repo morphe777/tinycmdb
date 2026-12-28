@@ -59,7 +59,7 @@
     </h2>
     {% for n in machines %}
     <h3 class="carte-titre">{{ m.lien_ref(n) }}
-      {% if n.cpu %}<span class="compte">{{ n.cpu.name }}{% if n.get('RAM_Gb') %} · {{ n.get('RAM_Gb') }} Go{% endif %}{% if n.sel('RAM_type') %} {{ n.sel('RAM_type') }}{% endif %}{% if n.sel('RAM_ECC') == 'ECC' %} ECC{% endif %}</span>{% endif %}
+      {% if n.cpu %}<span class="compte">{{ n.cpu.name }}{% if n.get('RAM_Gb') %} · {{ n.get('RAM_Gb')|nombre }} Go{% endif %}{% if n.sel('RAM_type') %} {{ n.sel('RAM_type') }}{% endif %}{% if n.sel('RAM_ECC') == 'ECC' %} ECC{% endif %}</span>{% endif %}
     </h3>
     {% if par_hote.get(n.id) %}{{ l.table_composants(par_hote[n.id], hote=false) }}
     {% else %}<p class="rien">Aucun composant connu. <a href="/materiel?nouveau=composant&amp;hote={{ n.id }}#creer-composant">En ajouter un</a>.</p>{% endif %}

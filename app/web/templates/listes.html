@@ -39,8 +39,8 @@
     <td>{{ m.badge(n.sel('Type') or '—') }}</td>
     <td>{% if n.parent %}{{ m.lien_ref(n.parent) }}{% else %}<span class="vide">racine</span>{% endif %}</td>
     <td class="num">{{ n.get('vCPU') or '' }}</td>
-    <td class="num">{{ n.get('RAM_Gb') or '' }}{% if n.get('RAM_Gb') %} <span class="unite">Go</span>{% endif %}</td>
-    <td>{% if n.is_manual %}<span class="vide" title="le collecteur ne calcule la sauvegarde que pour les guests Proxmox">non suivi</span>
+    <td class="num">{{ n.get('RAM_Gb')|nombre if n.get('RAM_Gb') }}{% if n.get('RAM_Gb') %} <span class="unite">Go</span>{% endif %}</td>
+    <td>{% if n.is_manual %}<span class="vide" data-bulle="le collecteur ne calcule la sauvegarde que pour les guests Proxmox">non suivi</span>
         {% elif n.get('Backup') %}<span class="bool bool-oui">oui</span>
         {% else %}<span class="bool bool-non">non</span>{% endif %}</td>
     <td>{{ m.liens(n.ips, vide='aucune') }}</td>
@@ -55,7 +55,7 @@
   Les pattes réseau d'une machine (voir store.py, `_lier_interfaces`). En modification,
   l'usage de chacune se saisit ici même : c'est en les voyant ensemble qu'on sait le dire.
 #}
-{% macro table_pattes(n, edition=false) %}
+{% macro table_pattes(n, edition=false, usages={}) %}
 <div class="tbl-scroll"><table class="tbl">
   <thead><tr>
     <th>Interface</th><th>VLAN</th><th>Usage</th><th>Adresses</th><th>Nom d'hôte</th><th>MAC</th>
@@ -66,9 +66,9 @@
   <tr>
     <td>{% if p.conteneur %}{{ m.lien_ref(p.conteneur) }} <span class="vide">conteneur</span>
         {% elif p.nom %}<a href="{{ o.url }}">{{ p.nom }}</a>{% if p.appareil and p.appareil != p.nom %} <span class="vide">{{ p.appareil }}</span>{% endif %}
-        {% else %}<span class="vide" title="Adresse saisie : aucune interface n'est relevée sur cette machine">non relevée</span>{% endif %}</td>
+        {% else %}<span class="vide" data-bulle="Adresse saisie : aucune interface n'est relevée sur cette machine">non relevée</span>{% endif %}</td>
     <td>{% for v in p.vlans %}{% if v.vlan %}<a href="{{ v.vlan.url }}">{{ v.nom }}</a>{% else %}{{ v.nom }}{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="vide">—</span>{% endfor %}</td>
-    <td class="{{ 'ligne-champ' if edition }}">{% if edition %}<input type="text" name="usage.{{ o.kind }}.{{ o.id }}" value="{{ p.usage or '' }}" maxlength="255"
+    <td class="{{ 'ligne-champ' if edition }}">{% if edition %}{% set cle = 'usage.' ~ o.kind ~ '.' ~ o.id %}<input type="hidden" name="avant.{{ cle }}" value="{{ p.usage or '' }}"><input type="text" name="{{ cle }}" value="{{ usages.get(cle, p.usage or '') }}" maxlength="255"
                aria-label="Usage de {{ p.nom or o.name }}">
         {% elif p.usage %}{{ p.usage }}
         {% elif n.multi_vlan %}<span class="alerte-inline">à préciser</span>
@@ -113,7 +113,7 @@
     <td>{{ m.lien(c) }}</td>
     <td>{% if c.host %}{{ m.lien_ref(c.host) }}{% else %}<span class="vide">—</span>{% endif %}</td>
     <td>{% if c.stack %}{{ m.stack_ref(c.stack) }}
-        {% else %}<span class="vide" title="lancé hors de tout fichier Compose : non redéployable à l'identique">hors stack</span>{% endif %}</td>
+        {% else %}<span class="vide" data-bulle="lancé hors de tout fichier Compose : non redéployable à l'identique">hors stack</span>{% endif %}</td>
     <td>{{ m.liens(c.apps, vide='non rattaché') }}</td>
     <td>{% if c.image %}{{ m.lien_ref(c.image) }}{% else %}<span class="vide">—</span>{% endif %}</td>
     <td class="num">{% if c.image %}{{ m.cve(c.image) }}{% endif %}</td>
@@ -151,7 +151,7 @@
 <div class="tbl-scroll"><table class="tbl tbl-images">
   <thead><tr>
     <th>Image</th><th>Tag</th><th class="num">CVE C/H</th>
-    <th class="num" title="CVE dont un correctif est publié">Corrigeables C/H</th><th>Version disponible</th>
+    <th class="num" data-bulle="CVE dont un correctif est publié">Corrigeables C/H</th><th>Version disponible</th>
     <th>Dernier scan</th><th>Stacks</th><th>Applications</th>
   </tr></thead>
   <tbody>
@@ -163,7 +163,7 @@
     <td class="num">{{ m.cve_corrigeables(i) }}</td>
     <td>{% if i.get('Update_available') %}
           {% if i.get('Available_version') %}<span class="maj">→ {{ i.get('Available_version') }}</span>
-          {% else %}<span class="maj" title="Cup a détecté une image plus récente sans pouvoir nommer sa version (comparaison par empreinte)">mise à jour, version inconnue</span>{% endif %}
+          {% else %}<span class="maj" data-bulle="Cup a détecté une image plus récente sans pouvoir nommer sa version (comparaison par empreinte)">mise à jour, version inconnue</span>{% endif %}
         {% else %}<span class="vide">à jour</span>{% endif %}</td>
     <td>{{ i.get('Last_scan') or '' }}{% if not i.get('Last_scan') %}<span class="vide">jamais</span>{% endif %}</td>
     <td>{% set stacks = i.containers|map(attribute='stack')|select|unique(attribute='key')|list %}

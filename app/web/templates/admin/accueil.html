@@ -25,7 +25,7 @@
   </a>
   <a class="admin-carte" href="/admin/journal">
     <b>Journal</b>
-    <span>{{ journal|length and 'dernière entrée ' ~ (journal[0].quand[:16]|replace('T', ' ')) or 'vide' }}</span>
+    <span>{{ journal|length and 'dernière entrée ' ~ (journal[0].quand|datefr) or 'vide' }}</span>
     <small>Qui a écrit quoi, quand — interface, API, MCP, collecteur.</small>
   </a>
   <a class="admin-carte{{ ' admin-carte-alerte' if not copie }}" href="/admin/sauvegardes">

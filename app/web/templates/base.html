@@ -84,13 +84,13 @@
            aria-label="Rechercher dans tout l'inventaire" autocomplete="off">
   </form>
   <div class="theme" role="group" aria-label="Thème">
-    <button type="button" data-theme-set="clair" title="Thème clair" aria-label="Thème clair">
+    <button type="button" data-theme-set="clair" data-bulle="Thème clair" aria-label="Thème clair">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><g class="rayons"><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></g></svg>
     </button>
-    <button type="button" data-theme-set="auto" title="Suivre le système" aria-label="Suivre le système">
+    <button type="button" data-theme-set="auto" data-bulle="Suivre le système" aria-label="Suivre le système">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 20h8"/></svg>
     </button>
-    <button type="button" data-theme-set="sombre" title="Thème sombre" aria-label="Thème sombre">
+    <button type="button" data-theme-set="sombre" data-bulle="Thème sombre" aria-label="Thème sombre">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
     </button>
   </div>
@@ -105,7 +105,16 @@
     {{ snap.nodes|length }} nœuds · {{ snap.containers|length }} conteneurs ·
     {{ snap.stacks|length }} stacks · {{ snap.images|length }} images ·
     {{ snap.ips|length }} adresses · {{ snap.apps|length }} applications</span>
-  <span class="pied-version" title="Version de l'image en cours d'exécution">{{ version }}</span>
+  {% if collecteur.maj %}
+  {% if collecteur_muet %}
+  <a class="pied-alerte" href="/etat">Collecte arrêtée {{ collecteur.maj|ago }}</a>
+  {% elif collecteur.echecs %}
+  <a class="pied-alerte" href="/etat">Collecte : {{ collecteur.echecs|length }} source{{ 's' if collecteur.echecs|length > 1 }} en échec</a>
+  {% else %}
+  <span>Collecte {{ collecteur.maj|ago }}{% if collecteur.prochain %}, prochaine à {{ (collecteur.prochain|heure)[:5] }}{% endif %}</span>
+  {% endif %}
+  {% endif %}
+  <a class="pied-version" href="/nouveautes" data-version="{{ version }}" data-bulle="Nouveautés">TinyCMDB {{ version }}</a>
 </footer>
 
 <script>

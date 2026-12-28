@@ -31,8 +31,8 @@
           qui stocke, cette console qui affiche, les socket-proxies interrogés sur chaque
           hôte Docker, et les deux outils appelés en sous-processus.</p>
         <p><b>Collecteur</b> — déduit de l'écriture la plus récente, toutes tables
-          confondues. Le collecteur ne publie pas son état : c'est la seule mesure
-          disponible, et c'est de toute façon celle qui compte.</p>
+          confondues. C'est la mesure qui compte : un collecteur qui tourne sans
+          rien écrire ne sert à rien.</p>
         <p><b>Socket-proxy</b> — un par hôte Docker. Lorsque le collecteur est arrêté, leur
           état est <i>indéterminé</i> et non mauvais : personne ne les interroge, donc
           personne ne peut dire s'ils répondraient. Les afficher en défaut ferait clignoter
@@ -68,7 +68,7 @@
 
     <div class="composants">
       {% for c in composants %}
-      <span class="composant composant-{{ c.verdict }}" title="{{ c.probleme or c.valeur }}">
+      <span class="composant composant-{{ c.verdict }}" data-bulle="{{ c.probleme or c.valeur }}">
         <span class="composant-glyphe">
           {% if c.verdict == 'ok' %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
           {% elif c.verdict == 'warn' %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7.5v6M12 16.8v.2"/><path d="M12 3.2l9 16H3z"/></svg>
@@ -202,7 +202,7 @@
     {% if not orphelines %}
       <p class="rien">Toutes les stacks sont rattachées à une application.</p>
     {% else %}
-    <table class="tbl">
+    <div class="tbl-scroll"><table class="tbl">
       <thead><tr><th>Stack</th><th>Hôte</th><th class="num">Conteneurs</th><th>Chemin</th></tr></thead>
       <tbody>
       {% for st in orphelines %}
@@ -214,16 +214,15 @@
       </tr>
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
     {% endif %}
   </section>
 
   <section class="bloc">
     <h2>Sources
       {% call m.aide("Lecture de ce tableau") %}
-        <p>Le collecteur ne publie pas son état. Celui-ci est déduit de la date de dernière
-          écriture de chaque population d'assets — ce qui répond de toute façon à la
-          question utile : de quand datent ces données.</p>
+        <p>L'état est déduit de la date de dernière écriture de chaque population
+          d'assets, ce qui répond à la question utile : de quand datent ces données.</p>
         <p><b>Assets suivis</b> est le nombre d'assets dont la source est responsable :
           les nœuds découverts sur Proxmox, les conteneurs de chaque hôte Docker, les
           images analysées. Ces nombres ne s'additionnent pas en un total de la base : une
@@ -236,7 +235,7 @@
           {{ snap.totals.updates }} images sont actuellement signalées en retard de version.</p>
       {% endcall %}
     </h2>
-    <table class="tbl">
+    <div class="tbl-scroll"><table class="tbl">
       <thead><tr><th>Source</th><th class="num">Assets suivis</th><th>Dernière écriture</th><th>Fraîcheur</th></tr></thead>
       <tbody>
       {% for s in sources %}
@@ -253,7 +252,7 @@
       </tr>
       {% endfor %}
       </tbody>
-    </table>
+    </table></div>
   </section>
 
   <section class="bloc">
@@ -283,14 +282,12 @@
       {% for e in expiring %}
       <tr class="{{ 'ligne-crit' if e.remaining_hours < 12 }}">
         <td>{{ m.lien(e.obj) }}</td>
-        <td>{{ {'node': 'nœud', 'container': 'conteneur', 'image': 'image',
-                'ipam': 'adresse', 'composant': 'composant',
-                'dns': 'DNS'}[e.obj.kind] }}</td>
+        <td>{{ LIBELLE_TYPE[e.obj.kind] }}</td>
         <td data-tri="{{ e.seen.isoformat() if e.seen }}">{{ e.seen|datefr }} <span class="vide">({{ e.seen|ago }})</span></td>
         <td data-tri="{{ e.retard_hours }}">{{ e.retard_hours|hours }}</td>
         <td data-tri="{{ e.remaining_hours }}">{% if e.remaining_hours <= 0 %}<span class="badge badge-crit">au prochain passage</span>
             {% else %}{{ e.remaining_hours|hours }}{% endif %}</td>
-        <td><span class="jauge" title="{{ e.age_hours|round }} h écoulées sur {{ snap.cfg.RETIRE_GRACE_HOURS }}">
+        <td><span class="jauge" data-bulle="{{ e.age_hours|round }} h écoulées sur {{ snap.cfg.RETIRE_GRACE_HOURS }}">
           <i style="width:{{ [100, (100 * e.age_hours / snap.cfg.RETIRE_GRACE_HOURS)]|min|round }}%"></i></span></td>
       </tr>
       {% endfor %}

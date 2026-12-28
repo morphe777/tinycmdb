@@ -18,7 +18,8 @@
           écrites par le collecteur.<br><b>0</b> désactive les copies automatiques. Le
           bouton « Sauvegarder maintenant » reste disponible.</p>
         <p><b>Copies conservées</b><br>Nombre de copies gardées dans le dossier. Au-delà,
-          les plus anciennes sont supprimées.</p>
+          les plus anciennes sont supprimées. Les copies faites à la main se comptent à part :
+          autant de manuelles que d'automatiques.</p>
         <p><b>Journal conservé (jours)</b><br>Durée de conservation des entrées du journal
           d'écriture.<br><b>0</b> garde tout.</p>
       {% endcall %}
@@ -36,6 +37,10 @@
         <label for="s-jour">Journal conservé (jours)</label>
         <input id="s-jour" type="number" min="0" name="journal_conservation_jours" value="{{ journal_jours }}">
       </div>
+      {% if a_confirmer %}
+      <label class="bascule"><input type="checkbox" name="confirme" value="1" required>
+        supprimer {{ 'la copie la plus ancienne' if a_confirmer == 1 else 'les ' ~ a_confirmer ~ ' copies les plus anciennes' }}</label>
+      {% endif %}
       <div class="barre-form"><button type="submit" class="bouton bouton-primaire">Enregistrer</button></div>
     </form>
   </section>
@@ -57,9 +62,9 @@
   <h2>Copies <span class="compte">{{ copies|length }}</span>
     {% call m.aide("Restaurer une copie") %}
       <p>1. Arrêter les deux services.<br>
-        2. Remplacer <code>tinycmdb.db</code> par la copie choisie.<br>
-        3. Supprimer <code>tinycmdb.db-wal</code> et <code>tinycmdb.db-shm</code> s'ils
-        existent.<br>
+        2. Mettre de côté, ensemble, <code>tinycmdb.db</code>, <code>tinycmdb.db-wal</code> et
+        <code>tinycmdb.db-shm</code>.<br>
+        3. Mettre la copie choisie à la place, sous le nom <code>tinycmdb.db</code>.<br>
         4. Redémarrer.</p>
       <p>Une copie est une base complète : rien d'autre à restaurer.</p>
       <p><b>Pourquoi des copies plutôt que le fichier lui-même</b><br>Copier une base

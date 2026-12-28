@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block titre %}Nouveautés{% endblock %}
+
+{% block contenu %}
+<div class="page">
+  <p class="fil"><a class="retour" href="/">‹ Retour</a></p>
+  <h1>Nouveautés <span class="soustitre">{{ version_longue }}</span></h1>
+  <section class="bloc" id="nouveautes">
+    {% for v in versions %}
+    <h2>{{ v.version }} <span class="compte">{{ v.date }}</span></h2>
+    <div class="nouveautes" lang="en">
+      {% for titre, points in v.rubriques %}
+      <h3>{{ titre }}</h3>
+      <ul>{% for p in points %}<li>{{ p|code }}</li>{% endfor %}</ul>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="rien">Le journal des versions n'accompagne pas cette installation.</p>
+    {% endfor %}
+    <p><a href="https://github.com/morphe777/tinycmdb/blob/main/CHANGELOG.md" target="_blank"
+          rel="noreferrer noopener">Historique complet</a></p>
+  </section>
+</div>
+{% endblock %}

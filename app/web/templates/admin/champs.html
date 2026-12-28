@@ -22,22 +22,22 @@
     <div class="champ">
       <label for="c-table">Table</label>
       <select id="c-table" name="table">
-        {% for t in par_table %}<option value="{{ t.kind }}">{{ t.libelle }}</option>{% endfor %}
+        {% for t in par_table %}<option value="{{ t.kind }}"{{ ' selected' if saisie.table == t.kind }}>{{ t.libelle }}</option>{% endfor %}
       </select>
     </div>
     <div class="champ">
       <label for="c-nom">Nom</label>
-      <input id="c-nom" type="text" name="nom" maxlength="60" required placeholder="Numéro de série">
+      <input id="c-nom" type="text" name="nom" value="{{ saisie.nom or '' }}" maxlength="60" required placeholder="Numéro de série">
     </div>
     <div class="champ">
       <label for="c-type">Type</label>
       <select id="c-type" name="type">
-        {% for cle, libelle in types.items() %}<option value="{{ cle }}">{{ libelle }}</option>{% endfor %}
+        {% for cle, libelle in types.items() %}<option value="{{ cle }}"{{ ' selected' if saisie.type == cle }}>{{ libelle }}</option>{% endfor %}
       </select>
     </div>
     <div class="champ champ-large">
       <label for="c-aide">Aide (facultative)</label>
-      <input id="c-aide" type="text" name="aide" maxlength="255" placeholder="Affichée sous le champ dans les formulaires">
+      <input id="c-aide" type="text" name="aide" value="{{ saisie.aide or '' }}" maxlength="255" placeholder="Affichée sous le champ dans les formulaires">
     </div>
     <div class="barre-form"><button type="submit" class="bouton bouton-primaire">Ajouter le champ</button></div>
   </form>
@@ -82,6 +82,10 @@
     </tbody>
   </table></div>
   {% endif %}
+  {% for p in t.perso if p.homonyme %}
+  <p class="avis">« {{ p.enregistre }} » porte le nom d'un champ que la CMDB relève désormais. Il
+    s'affiche donc sous « {{ p.nom }} », valeurs intactes : le renommer ici règle la question.</p>
+  {% endfor %}
   <p class="note">Champs du modèle : {{ t.natifs|join(', ') }}.</p>
 </section>
 {% endfor %}

@@ -1,6 +1,6 @@
 """Qui possède quel champ.
 
-C'est la raison d'être de cette console. Un simple tableau afficherait les 19 champs d'un nœud comme
+C'est la raison d'être de cette console. Un simple tableau afficherait les champs d'un nœud comme
 s'ils étaient tous à toi ; en réalité le collecteur en réécrit la majorité à chaque
 passage, et une saisie faite dans l'un d'eux disparaît sans avertissement ni trace.
 
@@ -16,7 +16,8 @@ Trois provenances, et non deux :
 
 Les lignes `Source = Manual` des tables Nœud, IPAM et Composant sont protégées
 intégralement (le collecteur ne les met pas à jour et ne les supprime jamais), à
-l'exception des champs ENRICHI ci-dessus. Container, Images, DNS, Interface, VLAN et Processeur
+l'exception des champs ENRICHI ci-dessus et d'un seul geste : l'architecture d'un hôte
+Docker saisi à la main est complétée si elle est vide. Container, Images, DNS, Interface, VLAN et Processeur
 n'ont pas de champ `Source` : les quatre premières sont créées et supprimées par le collecteur,
 hormis les champs MANUEL qu'elles portent, les deux autres intégralement manuelles — le collecteur crée une ligne Processeur quand il rencontre un
 modèle inconnu, avec ce que la machine dit d'elle-même, et n'y revient plus jamais.
@@ -53,6 +54,7 @@ _NODE = {
     "Guest_agent": AUTO, "Source": AUTO, "Last_seen": AUTO,
     # Liens posés par les autres passes (côté Container et IPAM), pas éditables ici.
     "Container": AUTO, "IPAM": AUTO, "Interfaces": AUTO,
+    # `Roles` : le collecteur n'y ajoute que « Hypervisor », sans toucher au reste.
     "Roles": MANUEL, "Criticality": MANUEL, "notes": MANUEL, "Application": MANUEL,
     # Le collecteur la lit pour joindre le socket-proxy, il ne l'écrit jamais.
     "Docker_IP": MANUEL,
@@ -70,7 +72,7 @@ _NODE = {
 _CONTAINER = {
     "UID": AUTO, "Name": AUTO, "Host": AUTO, "Image": AUTO, "Service": AUTO,
     "Status": AUTO, "Ports": AUTO, "Addresses": AUTO, "Restart_policy": AUTO, "Last_seen": AUTO,
-    "Stack": AUTO, "Compose_path": AUTO, "Type": AUTO,
+    "Stack": AUTO, "Compose_path": AUTO, "Type": AUTO, "Label_version": AUTO, "Mounts": AUTO,
     "Notes": MANUEL, "Application - Stack": MANUEL,
 }
 
@@ -147,7 +149,7 @@ def origin(table, field, source=None):
     if table in ("node", "composant") and (source or "").lower() == "manual":
         # Une ligne manuelle est protégée intégralement : le collecteur ne la met pas à
         # jour et ne la supprime pas. Tout y est donc à toi, y compris Type et Status —
-        # c'est le cas des 23 appliances, caméras et équipements IoT.
+        # c'est le cas des appliances, caméras et équipements IoT.
         return MANUEL
     return _BY_TABLE.get(table, {}).get(field, MANUEL)
 

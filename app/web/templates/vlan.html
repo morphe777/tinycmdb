@@ -5,9 +5,9 @@
 
 {% block contenu %}
 <div class="page">
-  <p class="fil"><a href="/ipam">IPAM</a> › VLAN</p>
-  <h1>{{ vlan.name }} <span class="soustitre">{{ vlan.get('subnet') }}</span></h1>
-  {{ m.compte_rendu(enregistres) }}
+  <p class="fil"><a class="retour" href="/ipam">‹ Retour</a> · VLAN</p>
+  <h1>{{ vlan.name }} <span class="soustitre">{{ vlan.get('subnet') or '' }}</span></h1>
+  {{ m.compte_rendu(enregistres, cree) }}
   {{ m.creation('creer-ip', 'Réserver une adresse', '/creer/ip', creation_champs,
                 creation_ouverte, creation_erreur, vlan.url, {'vlan': vlan.id}) }}
 
@@ -39,13 +39,13 @@
           {% for c in bloc %}
             {% if c.ip %}
               <a class="case case-{{ c.state }}" href="{{ c.ip.url }}"
-                 title="{{ c.address }} — {{ c.ip.get('Hostname') or c.ip.get('FQDN') or 'sans nom' }}{% if c.ip.node %} — {{ c.ip.node.name }}{% elif c.ip.conteneurs %} — {{ c.ip.conteneurs[0].name }}{% endif %}">{{ c.host }}</a>
+                 data-bulle="{{ c.address }} — {{ c.ip.get('Hostname') or c.ip.get('FQDN') or 'sans nom' }}{% if c.ip.node %} — {{ c.ip.node.name }}{% elif c.ip.conteneurs %} — {{ c.ip.conteneurs[0].name }}{% endif %}">{{ c.host }}</a>
             {% elif c.state == 'free' and not edition %}
               <a class="case case-free case-libre" href="{{ vlan.url }}?nouvelle={{ c.address }}#creer-ip"
                  data-nouvelle="{{ c.address }}"
-                 title="{{ c.address }} — non documentée · réserver cette adresse">{{ c.host }}</a>
+                 data-bulle="{{ c.address }} — non documentée · réserver cette adresse">{{ c.host }}</a>
             {% else %}
-              <span class="case case-{{ c.state }}" title="{{ c.address }}{% if c.state == 'gateway' %} — passerelle{% elif c.state == 'network' %} — réseau ou diffusion{% else %} — non documentée{% endif %}">{{ c.host }}</span>
+              <span class="case case-{{ c.state }}" data-bulle="{{ c.address }}{% if c.state == 'gateway' %} — passerelle{% elif c.state == 'network' %} — réseau ou diffusion{% else %} — non documentée{% endif %}">{{ c.host }}</span>
             {% endif %}
           {% endfor %}
         {% endfor %}
@@ -126,7 +126,8 @@
 
   <section class="bloc">
     <h2>Adresses <span class="compte">{{ vlan.ips|length }}</span></h2>
-    {{ l.liste(vlan.ips) }}
+    {% if vlan.ips %}{{ l.liste(vlan.ips) }}
+    {% else %}<p class="rien">Aucune adresse documentée dans ce VLAN.</p>{% endif %}
   </section>
 
   {% if not edition %}{{ m.gestes_ligne(vlan) }}{% endif %}

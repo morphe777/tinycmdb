@@ -15,13 +15,13 @@
        {'Running': 'ok', 'Exited': 'ko', 'Restarting': 'ko',
         'Stopped': 'arret', 'Paused': 'arret'}.get(obj.sel('Status'))) -%}
 {%- if e == 'ok' -%}
-<span class="etat etat-ok" title="en marche"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg></span>
+<span class="etat etat-ok" role="img" aria-label="en marche" data-bulle="en marche"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-6.5"/></svg></span>
 {%- elif e == 'ko' -%}
-<span class="etat etat-crit" title="en défaut"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></span>
+<span class="etat etat-crit" role="img" aria-label="en défaut" data-bulle="en défaut"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></span>
 {%- elif e == 'arret' -%}
-<span class="etat etat-warn" title="arrêté"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></span>
+<span class="etat etat-warn" role="img" aria-label="arrêté" data-bulle="arrêté"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></span>
 {%- elif e == 'perdu' -%}
-<span class="etat etat-perdu" title="plus vu par le collecteur — état inconnu, suppression en attente"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" stroke-dasharray="2.2 2"/></svg></span>
+<span class="etat etat-perdu" role="img" aria-label="plus vu par le collecteur — état inconnu, suppression en attente" data-bulle="plus vu par le collecteur — état inconnu, suppression en attente"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" stroke-dasharray="2.2 2"/></svg></span>
 {%- else -%}
 <span class="etat etat-vide" aria-hidden="true"></span>
 {%- endif -%}
@@ -43,27 +43,27 @@
 {% macro nature(obj) -%}
 {%- set t = obj.sel('Type') if obj.kind == 'node' else obj.kind -%}
 {%- if obj.kind == 'stack' -%}
-<span class="nat" title="stack"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.5h11M2.5 8.5h11M2.5 11.5h11"/></svg></span>
+<span class="nat" role="img" aria-label="stack" data-bulle="stack"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.5h11M2.5 8.5h11M2.5 11.5h11"/></svg></span>
 {%- elif obj.kind == 'container' -%}
-<span class="nat" title="conteneur"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="8" rx="1.5"/><path d="M5.5 4.5v8M9 4.5v8"/></svg></span>
+<span class="nat" role="img" aria-label="conteneur" data-bulle="conteneur"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="4.5" width="11" height="8" rx="1.5"/><path d="M5.5 4.5v8M9 4.5v8"/></svg></span>
 {%- elif t in ('VM', 'LXC') -%}
-<span class="nat" title="machine virtuelle"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3.5" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/></svg></span>
+<span class="nat" role="img" aria-label="machine virtuelle" data-bulle="machine virtuelle"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3.5" width="12" height="8" rx="1.5"/><path d="M6 13.5h4"/></svg></span>
 {%- elif t == 'Physical' -%}
-<span class="nat" title="serveur physique"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="4.5" rx="1"/><rect x="2.5" y="9" width="11" height="4.5" rx="1"/><path d="M5 5.2h.01M5 11.2h.01"/></svg></span>
+<span class="nat" role="img" aria-label="serveur physique" data-bulle="serveur physique"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="4.5" rx="1"/><rect x="2.5" y="9" width="11" height="4.5" rx="1"/><path d="M5 5.2h.01M5 11.2h.01"/></svg></span>
 {%- elif obj.kind == 'image' -%}
-<span class="nat" title="image"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l5.2 2.9v5.8L8 13.8 2.8 10.9V5.1z"/></svg></span>
+<span class="nat" role="img" aria-label="image" data-bulle="image"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l5.2 2.9v5.8L8 13.8 2.8 10.9V5.1z"/></svg></span>
 {%- elif obj.kind == 'application' -%}
-<span class="nat" title="application"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg></span>
+<span class="nat" role="img" aria-label="application" data-bulle="application"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/></svg></span>
 {%- elif obj.kind == 'cpu' -%}
-<span class="nat" title="processeur"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 2v2M10 2v2M6 12v2M10 12v2M2 6h2M2 10h2M12 6h2M12 10h2"/></svg></span>
+<span class="nat" role="img" aria-label="processeur" data-bulle="processeur"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1"/><path d="M6 2v2M10 2v2M6 12v2M10 12v2M2 6h2M2 10h2M12 6h2M12 10h2"/></svg></span>
 {%- elif obj.kind == 'composant' -%}
-<span class="nat" title="composant"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="12" height="7" rx="1"/><path d="M4.5 11v2M7 11v2M9.5 11v2M5 6.5h3"/></svg></span>
+<span class="nat" role="img" aria-label="composant" data-bulle="composant"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="12" height="7" rx="1"/><path d="M4.5 11v2M7 11v2M9.5 11v2M5 6.5h3"/></svg></span>
 {%- elif obj.kind == 'interface' -%}
-<span class="nat" title="interface réseau"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="8" rx="1"/><path d="M6 11v2.5h4V11M6 5.5v2M8 5.5v2M10 5.5v2"/></svg></span>
+<span class="nat" role="img" aria-label="interface réseau" data-bulle="interface réseau"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="8" rx="1"/><path d="M6 11v2.5h4V11M6 5.5v2M8 5.5v2M10 5.5v2"/></svg></span>
 {%- elif obj.kind == 'dns' -%}
-<span class="nat" title="nom DNS"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c3 3 3 8 0 11M8 2.5c-3 3-3 8 0 11"/></svg></span>
+<span class="nat" role="img" aria-label="nom DNS" data-bulle="nom DNS"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c3 3 3 8 0 11M8 2.5c-3 3-3 8 0 11"/></svg></span>
 {%- elif t -%}
-<span class="nat" title="{{ t }}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5"/></svg></span>
+<span class="nat" role="img" aria-label="{{ t }}" data-bulle="{{ t }}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="2.5"/></svg></span>
 {%- else -%}
 <span class="nat nat-vide" aria-hidden="true"></span>
 {%- endif -%}
@@ -139,7 +139,7 @@
 #}
 {% macro aide(titre) -%}
 <details class="aide">
-  <summary title="{{ titre }} — aide"><span aria-hidden="true">i</span><span class="lecteur-ecran">Aide : {{ titre }}</span></summary>
+  <summary data-bulle="{{ titre }} — aide"><span aria-hidden="true">i</span><span class="lecteur-ecran">Aide : {{ titre }}</span></summary>
   <div class="aide-panneau" role="note">
     <b>{{ titre }}</b>
     {{ caller() }}
@@ -173,7 +173,7 @@
 {%- endmacro %}
 
 {% macro lien_vlan(v) -%}
-<a href="{{ v.url }}">{{ v.name }}</a> <span class="vide">{{ v.get('subnet') }}</span>
+<a href="{{ v.url }}">{{ v.name }}</a> <span class="vide">{{ v.get('subnet') or '' }}</span>
 {%- endmacro %}
 
 {% macro cve_cumul(o) -%}
@@ -199,7 +199,7 @@
 
 
 {% macro origine(o) -%}
-<span class="origine origine-{{ o }}" title="{{ ORIGIN_LABELS[o] }}">{{ ORIGIN_SHORT[o] }}</span>
+<span class="origine origine-{{ o }}" data-bulle="{{ ORIGIN_LABELS[o] }}">{{ ORIGIN_SHORT[o] }}</span>
 {%- endmacro %}
 
 {% macro cve(image) -%}
@@ -209,7 +209,7 @@
 <span class="cve"><b class="{{ 'cve-crit' if c else 'cve-zero' }}">{{ c or 0 }}</b><i>/</i><span
   class="{{ 'cve-high' if h else 'cve-zero' }}">{{ h or 0 }}</span></span>
 {%- else -%}
-<span class="vide" title="jamais analysée par Trivy">non analysée</span>
+<span class="vide" data-bulle="jamais analysée par Trivy">non analysée</span>
 {%- endif -%}
 {%- endmacro %}
 
@@ -222,7 +222,7 @@
 <span class="cve"><b class="{{ 'cve-crit' if c else 'cve-zero' }}">{{ c }}</b><i>/</i><span
   class="{{ 'cve-high' if h else 'cve-zero' }}">{{ h }}</span></span>
 {%- else -%}
-<span class="vide" title="sera compté à la prochaine analyse de Trivy">—</span>
+<span class="vide" data-bulle="sera compté à la prochaine analyse de Trivy">—</span>
 {%- endif -%}
 {%- endmacro %}
 
@@ -249,7 +249,7 @@
   {%- for x, teinte in obj.multi_colore(row.field) %}{{ badge_option(x, teinte) }}
   {%- else %}<span class="vide">—</span>{% endfor -%}
 {%- elif mode == 'datetime' -%}
-  <span title="{{ obj.dt(row.field)|datefr }}">{{ obj.dt(row.field)|ago }}</span>
+  <span data-bulle="{{ obj.dt(row.field)|datefr }}">{{ obj.dt(row.field)|ago }}</span>
 {%- elif mode == 'date' -%}
   {{ v }}
 {%- elif mode == 'url' -%}
@@ -263,7 +263,7 @@
      vient lire en premier sur la fiche. #}
   <details class="config"><summary>{{ v.splitlines()|length }} lignes</summary><pre>{{ v }}</pre></details>
 {%- elif mode.startswith('unit:') -%}
-  {{ v }} <span class="unite">{{ mode[5:] }}</span>
+  {{ v|nombre }} <span class="unite">{{ mode[5:] }}</span>
 {%- else -%}
   {{ v }}
 {%- endif -%}
@@ -286,12 +286,13 @@
 {# Declare au serveur les champs que ce formulaire porte : une case decochee et un champ
    absent de la requete sont sans cela indiscernables. #}
 <input type="hidden" name="soumis" value="{{ c.champ }}">
+{% if c.avant is defined %}<input type="hidden" name="avant.{{ c.champ }}" value="{{ c.avant }}">{% endif %}
   {% if c.widget == 'long' %}
     <textarea id="{{ cid }}" name="{{ nom }}" rows="4">{{ c.valeur or '' }}</textarea>
 
-  {% elif c.widget == 'entier' %}
-    <input id="{{ cid }}" name="{{ nom }}" type="number" min="0" step="1"
-           inputmode="numeric" value="{{ c.valeur if c.valeur is not none else '' }}">
+  {% elif c.widget in ('entier', 'decimal') %}
+    <input id="{{ cid }}" name="{{ nom }}" type="number" min="0" step="{{ '1' if c.widget == 'entier' else '0.1' }}"
+           inputmode="{{ 'numeric' if c.widget == 'entier' else 'decimal' }}" value="{{ c.valeur if c.valeur is not none else '' }}">
 
   {% elif c.widget == 'url' %}
     <input id="{{ cid }}" name="{{ nom }}" type="url"
@@ -311,7 +312,7 @@
 
   {% elif c.widget == 'ip' %}
     <input id="{{ cid }}" name="{{ nom }}" type="text" inputmode="decimal"
-           placeholder="192.168.0.1" value="{{ c.valeur or '' }}" spellcheck="false">
+           placeholder="192.0.2.10" value="{{ c.valeur or '' }}" spellcheck="false">
 
   {% elif c.widget == 'bool' %}
     <label class="bascule"><input id="{{ cid }}" name="{{ nom }}" type="checkbox"
@@ -463,7 +464,7 @@
 #}
 {% macro bouton_modifier(obj, champs) -%}
 {%- if champs %}
-<a class="icone-action" href="{{ obj.url }}?edition=1" title="Modifier les champs manuels">
+<a class="icone-action" href="{{ obj.url }}?edition=1" data-bulle="Modifier les champs manuels">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M14.5 7.5l3 3"/></svg>
   <span class="lecteur-ecran">Modifier</span>
 </a>
