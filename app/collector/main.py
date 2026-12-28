@@ -28,6 +28,7 @@ from .sources import docker as docker_source
 from .sources import materiel
 from .sources import pihole as pihole_source
 from .sources import proxmox as proxmox_source
+from .sources import registre as registre_source
 from .sources import trivy as trivy_source
 from .stockage import Stockage
 
@@ -894,6 +895,9 @@ def run_cup_pass(client, cfg, cup_targets):
       lecture seule — seul moyen de vérifier un `latest`. Une même version présente sur
       plusieurs hôtes est à mettre à jour dès que l'un d'eux la dit en retard.
 
+    Une variante de `latest` ("registre", ex. `latest-pg17`) n'est pas confiée à Cup : son
+    empreinte est lue dans le registre et comparée à celle qui tourne.
+
     Deux versions d'une même image partagent la référence donnée à Cup, pas la réponse : chacune
     est jugée sur ses propres hôtes.
 
@@ -914,9 +918,12 @@ def run_cup_pass(client, cfg, cup_targets):
         for hote in cup_targets[cle]["hotes"]:
             digest_mode_by_host.setdefault(hote, {}).setdefault(cup_reference, []).append(cle)
 
+    variantes = {}  # référence -> clés des images concernées
     for cle, info in cup_targets.items():
         if info["mode"] == "version":
             version_mode.setdefault(info["reference"], []).append(cle)
+        elif info["mode"] == "registre":
+            variantes.setdefault(info["reference"], []).append(cle)
         else:
             par_empreinte(cle, info["reference"])
 
@@ -953,13 +960,25 @@ def run_cup_pass(client, cfg, cup_targets):
         except Exception:
             logger.exception("Passe Cup (empreinte, %s) en échec, hôte suivant", host_url)
 
-    repondu = bool(all_results)
-    for reference, info in cup_targets.items():
-        if info["perimee"]:
-            all_results.setdefault(reference, {})["update_available"] = True
+    repondu = bool(all_results) or not (version_mode or digest_mode_by_host)
 
     rows = client.fetch_all(cfg.TABLE_IMAGES)
     image_cache = {r["Reference"]: r for r in rows if r.get("Reference")}
+
+    for reference, cles in variantes.items():
+        try:
+            publiee = registre_source.empreinte(reference)
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Registre muet pour '%s', mise à jour non vérifiée : %s", reference, exc)
+            continue
+        for cle in cles:
+            locale = (image_cache.get(cle) or {}).get("Digest_local")
+            if publiee and locale:
+                all_results[cle] = {"update_available": publiee != locale}
+
+    for reference, info in cup_targets.items():
+        if info["perimee"]:
+            all_results.setdefault(reference, {})["update_available"] = True
 
     for reference, fields in all_results.items():
         row = image_cache.get(reference)

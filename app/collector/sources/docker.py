@@ -83,11 +83,15 @@ def collect(host_url, cfg):
 
         # Comment vérifier les mises à jour avec Cup pour cette image (voir main.py:run_cup_pass) :
         # - tag déjà versionné ("15-alpine") -> Cup s'en sert directement, aucun accès Docker requis.
-        # - "latest" et ses variantes ("latest-pg17") -> comparaison par empreinte via le
-        #   socket-proxy de CET hôte : l'image qui tourne contre le même tag du registre. Sans jamais lui substituer la version lue
+        # - "latest" -> comparaison par empreinte via le socket-proxy de CET hôte : l'image qui
+        #   tourne contre le `latest` du registre. Sans jamais lui substituer la version lue
         #   dans l'image : Cup proposerait la plus grande de même forme, bêta comprise, et ne
         #   retrouverait pas la suivante d'une version à suffixe (`v26.09.3-ls301`).
-        if parsed["tag"] and "latest" not in re.split(r"[-_.]", parsed["tag"]):
+        # - variante de "latest" ("latest-pg17") -> comparée au registre sans passer par Cup : il
+        #   y lit la version 17 et propose "latest-pg18", même par le socket-proxy.
+        if parsed["tag"] and parsed["tag"] != "latest" and "latest" in re.split(r"[-_.]", parsed["tag"]):
+            cup_mode, cup_reference = "registre", image_ref
+        elif parsed["tag"] and parsed["tag"] != "latest":
             cup_mode, cup_reference = "version", image_ref
         else:
             cup_mode, cup_reference = "digest", nom_familier(image_ref)

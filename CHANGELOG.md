@@ -2,6 +2,15 @@
 
 Format: [Keep a Changelog](https://keepachangelog.com).
 
+## [1.1.1] - 2026-12-28
+
+No schema change.
+
+### Fixed
+
+- Variants of `latest`, such as `latest-pg17`: the 1.1.0 fix had no effect, because Cup reads a
+  version number in such tags in every mode. They are now compared with the registry directly.
+
 ## [1.1.0] - 2026-12-28
 
 No schema change.

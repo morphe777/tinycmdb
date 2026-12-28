@@ -112,13 +112,57 @@ def test_nom_court_d_une_seconde_version(depot, collecteur, instantane):
     assert {i.name for i in instantane().images} == {LATEST, f"{LATEST}@sha256:" + "b" * 12}
 
 
-@pytest.mark.parametrize("tag, socket", [
-    ("latest-pg17", "tcp://hote.example.test:2375"), ("ihm-latest", "tcp://hote.example.test:2375"),
-    ("17-alpine", None), ("v1.2-latestfix", None)])
-def test_variante_de_latest_comparee_par_empreinte(depot, collecteur, cup, tag, socket):
-    """`latest-pg17` est à jour : proposer `latest-pg18` serait changer de PostgreSQL."""
+def registre(reseau, empreintes, adresse="https://registry-1.docker.io"):
+    """Un registre d'images : {chemin/tag: empreinte (une lettre)}, avec son jeton anonyme."""
+    def service(methode, chemin, params):
+        if chemin == "/jeton":
+            return 200, {"token": "anonyme"}
+        if not reseau.requetes[-1][1].startswith(adresse) or not getattr(service, "jeton", False):
+            service.jeton = True
+            return 401, {}, {"WWW-Authenticate": f'Bearer realm="{adresse}/jeton",service="demo",scope="s:x:pull"'}
+        assert methode == "HEAD"
+        depot_, _, tag = chemin.removeprefix("/v2/").partition("/manifests/")
+        lettre = empreintes.get(f"{depot_}:{tag}")
+        return (200, {}, {"Docker-Content-Digest": "sha256:" + lettre * 64}) if lettre else (404, {})
+    reseau.services[adresse] = service
+
+
+@pytest.mark.parametrize("tag", ["latest-pg17", "ihm-latest"])
+def test_variante_de_latest_comparee_au_registre(depot, collecteur, cup, reseau, tag):
+    """Cup lit « 17 » dans `latest-pg17` et propose `latest-pg18`, même en lui donnant l'hôte
+    (constaté sur Cup 3.5.1) : ces tags ne lui sont pas confiés."""
+    ref = f"demo/base:{tag}"
+    cibles = collecteur.docker(h1=FauxDocker(a={"image": ref}), h2=FauxDocker(b={"image": ref, "empreinte": "b"}))
+    for ligne in depot.lignes("image"):
+        depot.modifier("image", ligne["id"], {"Update_available": True, "Available_version": "latest-pg18"})
+    registre(reseau, {ref: "b"})
+    assert cup(cibles, lambda refs, s: dict.fromkeys(refs, True)) == []
+    assert {k: (i["Update_available"], i["Available_version"]) for k, i in images(depot).items()} \
+        == {"a": (True, None), "b": (False, None)}
+
+
+@pytest.mark.parametrize("tag", ["17-alpine", "v1.2-latestfix"])
+def test_tag_qui_n_est_pas_une_variante_de_latest(collecteur, cup, tag):
     cibles = collecteur.docker(hote=FauxDocker(a={"image": f"demo/base:{tag}"}))
-    assert cup(cibles, lambda refs, s: dict.fromkeys(refs, False)) == [(socket, [f"demo/base:{tag}"])]
+    assert cup(cibles, lambda refs, s: dict.fromkeys(refs, False)) == [(None, [f"demo/base:{tag}"])]
+
+
+def test_registre_muet_ne_change_rien_et_n_arrete_pas_la_passe(depot, collecteur, cup):
+    cibles = collecteur.docker(hote=FauxDocker(a={"image": "demo/base:latest-pg17"}, b={"image": "demo/outil:1.0"}))
+    avant = {i["Reference"]: i["Update_available"] for i in depot.lignes("image")}
+    cup(cibles, lambda refs, s: dict.fromkeys(refs, True))
+    apres = {i["Reference"]: i["Update_available"] for i in depot.lignes("image")}
+    assert apres == {**avant, "demo/outil:1.0": True}
+
+
+@pytest.mark.parametrize("reference, adresse, chemin", [
+    ("postgres:latest-alpine", "https://registry-1.docker.io", "library/postgres:latest-alpine"),
+    ("docker.io/demo/base:latest-pg17", "https://registry-1.docker.io", "demo/base:latest-pg17"),
+    ("registre.example.test:5000/x/y:latest-a", "https://registre.example.test:5000", "x/y:latest-a")])
+def test_adresse_du_registre(collecteur, reseau, reference, adresse, chemin):
+    from collector.sources import registre as source
+    registre(reseau, {chemin: "c"}, adresse)
+    assert source.empreinte(reference) == "sha256:" + "c" * 64
 
 
 def test_d61_cve_videes_quand_l_empreinte_change(depot, collecteur):

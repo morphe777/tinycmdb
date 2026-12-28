@@ -120,8 +120,8 @@ ne retient que les images où `CVE_critical_fixable` dépasse zéro, la plus cha
 qui tourne contre le `latest` du registre. La réponse est fiable, mais `Available_version`
 reste vide. Un `Update_available` vrai sans `Available_version` veut donc dire « une version
 plus récente existe, sans nom connu », ou « elle est déjà tirée, le conteneur est à recréer ».
-Les variantes de `latest` (`latest-pg17`) sont comparées de la même façon : jamais vers une
-autre variante. Une image qui tourne en deux versions sur deux hôtes fait deux `image`, chacune
+Les variantes de `latest` (`latest-pg17`) sont comparées de la même façon, directement au
+registre : jamais vers une autre variante. Une image qui tourne en deux versions sur deux hôtes fait deux `image`, chacune
 avec son empreinte, ses CVE et sa mise à jour ; la seconde porte son empreinte dans sa
 `Reference` (`outil:latest@sha256:…`). Même `Repository` et même `Tag` : ce sont deux versions
 de la même image, donc un hôte en retard sur l'autre.
